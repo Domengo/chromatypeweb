@@ -1,4 +1,5 @@
-import type { PalettePreset, SavedSystem } from './types';
+import { deriveInvertedVariant } from './color';
+import type { DualThemePalette, PalettePreset, SavedSystem } from './types';
 import { DEFAULT_TYPOGRAPHY, FONT_PAIRINGS } from './typography';
 
 export const PALETTE_PRESETS: PalettePreset[] = [
@@ -17,6 +18,16 @@ export const PALETTE_PRESETS: PalettePreset[] = [
       accent: '#B45309',
       border: '#DCE1E8',
     },
+    darkColors: {
+      background: '#0D1117',
+      surface: '#161B23',
+      text: '#F0F4F8',
+      muted: '#9AA4B2',
+      primary: '#60A5FA',
+      secondary: '#2DD4BF',
+      accent: '#F59E0B',
+      border: '#2B3340',
+    },
   },
   {
     id: 'botanical-press',
@@ -32,6 +43,16 @@ export const PALETTE_PRESETS: PalettePreset[] = [
       secondary: '#3F6251',
       accent: '#9A3F23',
       border: '#D8DFD5',
+    },
+    darkColors: {
+      background: '#0E1411',
+      surface: '#161F1A',
+      text: '#EEF3EF',
+      muted: '#9EB0A3',
+      primary: '#52C088',
+      secondary: '#86B89A',
+      accent: '#F29A74',
+      border: '#2B3931',
     },
   },
   {
@@ -49,6 +70,16 @@ export const PALETTE_PRESETS: PalettePreset[] = [
       accent: '#B91C1C',
       border: '#E0E0DC',
     },
+    darkColors: {
+      background: '#111112',
+      surface: '#1A1A1D',
+      text: '#F4F4F5',
+      muted: '#A1A1AA',
+      primary: '#E4E4E7',
+      secondary: '#A1A1AA',
+      accent: '#F87171',
+      border: '#2E2E33',
+    },
   },
   {
     id: 'nordic-harbor',
@@ -64,6 +95,16 @@ export const PALETTE_PRESETS: PalettePreset[] = [
       secondary: '#35607A',
       accent: '#C2410C',
       border: '#D3DCE3',
+    },
+    darkColors: {
+      background: '#0C1319',
+      surface: '#141E27',
+      text: '#EDF3F7',
+      muted: '#96AAB9',
+      primary: '#58B4DC',
+      secondary: '#7FA8C2',
+      accent: '#FB923C',
+      border: '#273542',
     },
   },
   {
@@ -81,6 +122,16 @@ export const PALETTE_PRESETS: PalettePreset[] = [
       accent: '#EAB308',
       border: '#2B3442',
     },
+    lightColors: {
+      background: '#F4F6F9',
+      surface: '#FFFFFF',
+      text: '#111827',
+      muted: '#4B5563',
+      primary: '#1D4ED8',
+      secondary: '#0F766E',
+      accent: '#A16207',
+      border: '#D8DEE6',
+    },
   },
   {
     id: 'obsidian-editorial',
@@ -97,8 +148,35 @@ export const PALETTE_PRESETS: PalettePreset[] = [
       accent: '#FB7185',
       border: '#2D3138',
     },
+    lightColors: {
+      background: '#F5F6F7',
+      surface: '#FFFFFF',
+      text: '#141518',
+      muted: '#52525B',
+      primary: '#047857',
+      secondary: '#475569',
+      accent: '#BE123C',
+      border: '#DCE0E5',
+    },
   },
 ];
+
+export function getPresetDualThemes(preset: PalettePreset): DualThemePalette {
+  if (preset.mode === 'light') {
+    return {
+      light: { ...preset.colors },
+      dark: preset.darkColors
+        ? { ...preset.darkColors }
+        : deriveInvertedVariant(preset.colors, 'dark'),
+    };
+  }
+  return {
+    light: preset.lightColors
+      ? { ...preset.lightColors }
+      : deriveInvertedVariant(preset.colors, 'light'),
+    dark: { ...preset.colors },
+  };
+}
 
 export const INITIAL_SAVED_SYSTEMS: SavedSystem[] = [
   {
@@ -108,6 +186,7 @@ export const INITIAL_SAVED_SYSTEMS: SavedSystem[] = [
     updatedAt: '2026-12-10T10:00:00.000Z',
     mode: 'light',
     colors: { ...PALETTE_PRESETS[0].colors },
+    themes: getPresetDualThemes(PALETTE_PRESETS[0]),
     typography: { ...DEFAULT_TYPOGRAPHY },
   },
   {
@@ -117,6 +196,7 @@ export const INITIAL_SAVED_SYSTEMS: SavedSystem[] = [
     updatedAt: '2026-12-14T15:30:00.000Z',
     mode: 'dark',
     colors: { ...PALETTE_PRESETS[4].colors },
+    themes: getPresetDualThemes(PALETTE_PRESETS[4]),
     typography: {
       ...DEFAULT_TYPOGRAPHY,
       pairingId: FONT_PAIRINGS[1].id,

@@ -10,12 +10,25 @@ export type PaletteRole =
 
 export type ColorPalette = Record<PaletteRole, string>;
 
+export type ThemeMode = 'light' | 'dark';
+
+export interface DualThemePalette {
+  light: ColorPalette;
+  dark: ColorPalette;
+}
+
+export type PreviewThemeView = 'light' | 'dark' | 'split';
+
+export type PreviewViewport = 'desktop' | 'tablet' | 'mobile';
+
 export interface PalettePreset {
   id: string;
   name: string;
   description: string;
-  mode: 'light' | 'dark';
+  mode: ThemeMode;
   colors: ColorPalette;
+  darkColors?: ColorPalette;
+  lightColors?: ColorPalette;
 }
 
 export type HarmonyMode =
@@ -63,8 +76,13 @@ export interface TypographyConfig {
   displayFont: string;
   bodyFont: string;
   monoFont: string;
-  baseSize: number; // px, 14–20
-  scaleRatio: number; // e.g. 1.25
+  baseSize: number; // px, 14–20 (desktop max)
+  scaleRatio: number; // e.g. 1.25 (desktop max)
+  fluidEnabled: boolean;
+  minBaseSize: number; // px, 13–18 (mobile min)
+  minScaleRatio: number; // e.g. 1.125 (mobile min)
+  minViewportPx: number; // default 375
+  maxViewportPx: number; // default 1440
   displayWeight: number; // 400..700
   bodyLineHeight: number; // 1.4..1.85
   headingLineHeight: number; // 1.05..1.35
@@ -86,8 +104,11 @@ export interface TypeScaleStep {
   key: ScaleStepKey;
   label: string;
   exponent: number;
-  px: number;
-  rem: number;
+  px: number; // desktop (max) px
+  rem: number; // desktop (max) rem
+  minPx: number; // mobile (min) px
+  minRem: number; // mobile (min) rem
+  clampCss: string; // e.g. clamp(1.75rem, 1.42rem + 1.4vw, 2.441rem)
   lineHeight: number;
   letterSpacing: string;
   weight: number;
@@ -118,7 +139,7 @@ export interface ContrastAuditPair {
   requiredAA: number;
   requiredAAA: number;
   evaluation: ContrastEvaluation;
-  fixTarget: PaletteRole | null; // which palette token to adjust when clicking auto-fix
+  fixTarget: PaletteRole | null;
 }
 
 export interface SavedSystem {
@@ -126,8 +147,9 @@ export interface SavedSystem {
   name: string;
   createdAt: string;
   updatedAt: string;
-  mode: 'light' | 'dark';
+  mode: ThemeMode;
   colors: ColorPalette;
+  themes?: DualThemePalette;
   typography: TypographyConfig;
 }
 

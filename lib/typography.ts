@@ -1,6 +1,7 @@
 import type {
   FontOption,
   FontPairing,
+  PreviewViewport,
   ScaleRatioOption,
   TypeScaleStep,
   TypographyConfig,
@@ -16,6 +17,12 @@ export const SCALE_RATIOS: ScaleRatioOption[] = [
   { value: 1.5, label: '1.500', name: 'Perfect Fifth' },
   { value: 1.618, label: '1.618', name: 'Golden Ratio' },
 ];
+
+export const VIEWPORT_WIDTHS: Record<PreviewViewport, number> = {
+  mobile: 375,
+  tablet: 768,
+  desktop: 1440,
+};
 
 export const AVAILABLE_FONTS: FontOption[] = [
   // Display / Serif
@@ -138,12 +145,31 @@ export const DEFAULT_TYPOGRAPHY: TypographyConfig = {
   monoFont: 'IBM Plex Mono',
   baseSize: 16,
   scaleRatio: 1.25,
+  fluidEnabled: true,
+  minBaseSize: 15,
+  minScaleRatio: 1.15,
+  minViewportPx: 375,
+  maxViewportPx: 1440,
   displayWeight: 600,
   bodyLineHeight: 1.6,
   headingLineHeight: 1.15,
   headingTracking: -0.025,
   specimenText: 'Thoughtful typography shapes how interfaces feel before a word is read.',
 };
+
+export function normalizeTypographyConfig(
+  input?: Partial<TypographyConfig> | null
+): TypographyConfig {
+  return {
+    ...DEFAULT_TYPOGRAPHY,
+    ...(input ?? {}),
+    fluidEnabled: input?.fluidEnabled ?? DEFAULT_TYPOGRAPHY.fluidEnabled,
+    minBaseSize: input?.minBaseSize ?? DEFAULT_TYPOGRAPHY.minBaseSize,
+    minScaleRatio: input?.minScaleRatio ?? DEFAULT_TYPOGRAPHY.minScaleRatio,
+    minViewportPx: input?.minViewportPx ?? DEFAULT_TYPOGRAPHY.minViewportPx,
+    maxViewportPx: input?.maxViewportPx ?? DEFAULT_TYPOGRAPHY.maxViewportPx,
+  };
+}
 
 const STEP_DEFS: Array<{
   key: TypeScaleStep['key'];
@@ -161,34 +187,123 @@ const STEP_DEFS: Array<{
   { key: 'caption', label: 'Caption', exponent: -1.4, role: 'body' },
 ];
 
+function roundTo(value: number, decimals: number): number {
+  const factor = Math.pow(10, decimals);
+  return Math.round(value * factor) / factor;
+}
+
+/**
+ * Generates a linear CSS clamp() fluid typography expression scaling between minViewportPx and maxViewportPx.
+ */
+export function computeFluidClamp(
+  minPx: number,
+  maxPx: number,
+  minViewportPx = 375,
+  maxViewportPx = 1440
+): string {
+  const lowPx = Math.min(minPx, maxPx);
+  const highPx = Math.max(minPx, maxPx);
+  const lowRem = roundTo(lowPx / 16, 3);
+  const highRem = roundTo(highPx / 16, 3);
+
+  const safeMinVp = Math.max(240, minViewportPx);
+  const safeMaxVp = Math.max(safeMinVp + 100, maxViewportPx);
+
+  if (Math.abs(highPx - lowPx) < 0.2) {
+    return `${highRem}rem`;
+  }
+
+  // Linear slope using original direction so min<=max always holds cleanly
+  const slopePxPerPx = (highPx - lowPx) / (safeMaxVp - safeMinVp);
+  const slopeVw = roundTo(slopePxPerPx * 100, 3);
+  const interceptPx = lowPx - slopePxPerPx * safeMinVp;
+  const interceptRem = roundTo(interceptPx / 16, 3);
+
+  const sign = interceptRem < 0 ? '-' : '+';
+  const absIntercept = Math.abs(interceptRem);
+  const preferred =
+    absIntercept === 0 ? `${slopeVw}vw` : `${absIntercept}rem ${sign === '-' ? '-' : '+'} ${slopeVw}vw`;
+
+  // Preserve clean standard CSS order: intercept + slopeVw
+  const orderedPreferred =
+    interceptRem === 0
+      ? `${slopeVw}vw`
+      : `${interceptRem}rem + ${slopeVw}vw`;
+
+  void preferred;
+  return `clamp(${lowRem}rem, ${orderedPreferred}, ${highRem}rem)`;
+}
+
+/**
+ * Returns the exact interpolated pixel size for a type scale step at a specific viewport width.
+ */
+export function interpolateStepPx(
+  step: TypeScaleStep,
+  viewport: PreviewViewport,
+  config: TypographyConfig
+): number {
+  if (!config.fluidEnabled) return step.px;
+  const width = VIEWPORT_WIDTHS[viewport];
+  const minVp = Math.max(240, config.minViewportPx);
+  const maxVp = Math.max(minVp + 100, config.maxViewportPx);
+
+  if (width <= minVp) return step.minPx;
+  if (width >= maxVp) return step.px;
+  const t = (width - minVp) / (maxVp - minVp);
+  return roundTo(step.minPx + (step.px - step.minPx) * t, 1);
+}
+
 export function computeTypeScale(config: TypographyConfig): TypeScaleStep[] {
-  const { baseSize, scaleRatio, displayFont, bodyFont, displayWeight, bodyLineHeight, headingLineHeight, headingTracking } = config;
+  const {
+    baseSize,
+    scaleRatio,
+    fluidEnabled,
+    minBaseSize,
+    minScaleRatio,
+    minViewportPx,
+    maxViewportPx,
+    displayFont,
+    bodyFont,
+    displayWeight,
+    bodyLineHeight,
+    headingLineHeight,
+    headingTracking,
+  } = config;
+
+  const effectiveMinBase = fluidEnabled ? Math.min(minBaseSize, baseSize) : baseSize;
+  const effectiveMinRatio = fluidEnabled ? Math.min(minScaleRatio, scaleRatio) : scaleRatio;
 
   return STEP_DEFS.map((def) => {
-    const rawPx = baseSize * Math.pow(scaleRatio, def.exponent);
-    const px = Math.round(rawPx * 10) / 10;
-    const rem = Math.round((rawPx / 16) * 1000) / 1000;
+    const rawMaxPx = baseSize * Math.pow(scaleRatio, def.exponent);
+    const rawMinPx = effectiveMinBase * Math.pow(effectiveMinRatio, def.exponent);
+    const px = roundTo(rawMaxPx, 1);
+    const rem = roundTo(rawMaxPx / 16, 3);
+    const minPx = roundTo(Math.min(rawMinPx, rawMaxPx), 1);
+    const minRem = roundTo(minPx / 16, 3);
+
+    const clampCss = fluidEnabled
+      ? computeFluidClamp(minPx, px, minViewportPx, maxViewportPx)
+      : `${rem}rem`;
 
     let lineHeight = bodyLineHeight;
     let letterSpacing = '0em';
     let weight = 400;
 
     if (def.role === 'display') {
-      // Slightly tighter leading as headings scale larger
       if (def.exponent >= 3) {
-        lineHeight = Math.max(1.02, Math.round((headingLineHeight - 0.05) * 100) / 100);
+        lineHeight = Math.max(1.02, roundTo(headingLineHeight - 0.05, 2));
       } else if (def.exponent >= 2) {
-        lineHeight = Math.round(headingLineHeight * 100) / 100;
+        lineHeight = roundTo(headingLineHeight, 2);
       } else {
-        lineHeight = Math.min(1.4, Math.round((headingLineHeight + 0.12) * 100) / 100);
+        lineHeight = Math.min(1.4, roundTo(headingLineHeight + 0.12, 2));
       }
       const trackingScale = def.exponent >= 3 ? 1 : def.exponent >= 2 ? 0.8 : 0.45;
-      letterSpacing = `${Math.round(headingTracking * trackingScale * 1000) / 1000}em`;
+      letterSpacing = `${roundTo(headingTracking * trackingScale, 3)}em`;
       weight = displayWeight;
     } else {
-      lineHeight = def.exponent < 0 ? Math.max(1.35, Math.round((bodyLineHeight - 0.12) * 100) / 100) : bodyLineHeight;
+      lineHeight = def.exponent < 0 ? Math.max(1.35, roundTo(bodyLineHeight - 0.12, 2)) : bodyLineHeight;
       letterSpacing = def.key === 'caption' ? '0.01em' : '0em';
-      weight = def.key === 'body' ? 400 : 400;
+      weight = 400;
     }
 
     return {
@@ -197,6 +312,9 @@ export function computeTypeScale(config: TypographyConfig): TypeScaleStep[] {
       exponent: def.exponent,
       px,
       rem,
+      minPx,
+      minRem,
+      clampCss,
       lineHeight,
       letterSpacing,
       weight,

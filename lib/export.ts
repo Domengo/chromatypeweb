@@ -7,14 +7,21 @@ import {
   isLightColor,
 } from './color';
 import { computeTypeScale, getFontCssStack } from './typography';
-import type { ColorPalette, ContrastAuditPair, TypographyConfig } from './types';
+import type {
+  ColorPalette,
+  ContrastAuditPair,
+  DualThemePalette,
+  TypographyConfig,
+} from './types';
 
 function slugify(name: string): string {
-  return name
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'custom-system';
+  return (
+    name
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'custom-system'
+  );
 }
 
 export function buildAuditPairs(palette: ColorPalette): ContrastAuditPair[] {
@@ -181,6 +188,7 @@ export interface CssExportOptions {
   systemName: string;
   includeShades: boolean;
   includeOppositeTheme: boolean;
+  themes?: DualThemePalette;
 }
 
 export function buildCssVariables(
@@ -189,27 +197,31 @@ export function buildCssVariables(
   options: CssExportOptions
 ): string {
   const scale = computeTypeScale(typography);
-  const shades = generateShadeScale(palette.primary);
-  const onPrimary = bestInkOn(palette.primary);
-  const onSecondary = bestInkOn(palette.secondary);
-  const onAccent = bestInkOn(palette.accent);
-  const activeIsLight = isLightColor(palette.background);
+  const lightPalette = options.themes?.light ?? (isLightColor(palette.background) ? palette : deriveInvertedVariant(palette, 'light'));
+  const darkPalette = options.themes?.dark ?? (isLightColor(palette.background) ? deriveInvertedVariant(palette, 'dark') : palette);
+  const rootPalette = options.themes ? lightPalette : palette;
+
+  const shades = generateShadeScale(rootPalette.primary);
+  const onPrimary = bestInkOn(rootPalette.primary);
+  const onSecondary = bestInkOn(rootPalette.secondary);
+  const onAccent = bestInkOn(rootPalette.accent);
+  const activeIsLight = isLightColor(rootPalette.background);
 
   const lines: string[] = [
     `/* ${options.systemName || 'Custom Design System'} */`,
     `:root {`,
-    `  /* Surface & ink palette */`,
-    `  --color-bg: ${palette.background};`,
-    `  --color-surface: ${palette.surface};`,
-    `  --color-text: ${palette.text};`,
-    `  --color-muted: ${palette.muted};`,
-    `  --color-primary: ${palette.primary};`,
+    `  /* Surface & ink palette (${options.themes ? 'light' : activeIsLight ? 'light' : 'dark'}) */`,
+    `  --color-bg: ${rootPalette.background};`,
+    `  --color-surface: ${rootPalette.surface};`,
+    `  --color-text: ${rootPalette.text};`,
+    `  --color-muted: ${rootPalette.muted};`,
+    `  --color-primary: ${rootPalette.primary};`,
     `  --color-primary-ink: ${onPrimary};`,
-    `  --color-secondary: ${palette.secondary};`,
+    `  --color-secondary: ${rootPalette.secondary};`,
     `  --color-secondary-ink: ${onSecondary};`,
-    `  --color-accent: ${palette.accent};`,
+    `  --color-accent: ${rootPalette.accent};`,
     `  --color-accent-ink: ${onAccent};`,
-    `  --color-border: ${palette.border};`,
+    `  --color-border: ${rootPalette.border};`,
   ];
 
   if (options.includeShades) {
@@ -227,9 +239,22 @@ export function buildCssVariables(
   lines.push(`  --font-mono: ${getFontCssStack(typography.monoFont)};`);
 
   lines.push('');
-  lines.push(`  /* Modular type scale (base ${typography.baseSize}px, ratio ${typography.scaleRatio}) */`);
+  if (typography.fluidEnabled) {
+    lines.push(
+      `  /* Fluid type scale (${typography.minViewportPx}px → ${typography.maxViewportPx}px · ratio ${typography.minScaleRatio} → ${typography.scaleRatio}) */`
+    );
+  } else {
+    lines.push(
+      `  /* Modular type scale (base ${typography.baseSize}px, ratio ${typography.scaleRatio}) */`
+    );
+  }
+
   for (const step of scale) {
-    lines.push(`  --text-${step.key}: ${step.rem}rem; /* ${step.px}px */`);
+    const value = typography.fluidEnabled ? step.clampCss : `${step.rem}rem`;
+    const comment = typography.fluidEnabled
+      ? `${step.minPx}px → ${step.px}px`
+      : `${step.px}px`;
+    lines.push(`  --text-${step.key}: ${value}; /* ${comment} */`);
     lines.push(`  --leading-${step.key}: ${step.lineHeight};`);
   }
   lines.push(`  --tracking-heading: ${typography.headingTracking}em;`);
@@ -237,10 +262,12 @@ export function buildCssVariables(
   lines.push(`}`);
 
   if (options.includeOppositeTheme) {
-    const targetMode = activeIsLight ? 'dark' : 'light';
-    const opposite = deriveInvertedVariant(palette, targetMode);
+    const targetMode = options.themes ? 'dark' : activeIsLight ? 'dark' : 'light';
+    const opposite = options.themes
+      ? darkPalette
+      : deriveInvertedVariant(palette, targetMode);
     lines.push('');
-    lines.push(`/* Derived ${targetMode} mode variant */`);
+    lines.push(`/* ${options.themes ? 'Edited' : 'Derived'} ${targetMode} mode variant */`);
     lines.push(`[data-theme="${targetMode}"] {`);
     lines.push(`  --color-bg: ${opposite.background};`);
     lines.push(`  --color-surface: ${opposite.surface};`);
@@ -294,7 +321,8 @@ export function buildTailwindTheme(
 
   lines.push('');
   for (const step of scale) {
-    lines.push(`  --text-${step.key}: ${step.rem}rem;`);
+    const val = typography.fluidEnabled ? step.clampCss : `${step.rem}rem`;
+    lines.push(`  --text-${step.key}: ${val};`);
     lines.push(`  --text-${step.key}--line-height: ${step.lineHeight};`);
   }
 
@@ -305,41 +333,48 @@ export function buildTailwindTheme(
 export function buildJsonTokens(
   palette: ColorPalette,
   typography: TypographyConfig,
-  systemName = 'Custom System'
+  systemName = 'Custom System',
+  themes?: DualThemePalette
 ): string {
   const scale = computeTypeScale(typography);
-  const shades = generateShadeScale(palette.primary);
+  const lightPalette = themes?.light ?? palette;
+  const shades = generateShadeScale(lightPalette.primary);
+
+  const serializePalette = (pal: ColorPalette) => ({
+    background: { value: pal.background, type: 'color' },
+    surface: { value: pal.surface, type: 'color' },
+    text: { value: pal.text, type: 'color' },
+    muted: { value: pal.muted, type: 'color' },
+    primary: { value: pal.primary, ink: bestInkOn(pal.primary), type: 'color' },
+    secondary: { value: pal.secondary, ink: bestInkOn(pal.secondary), type: 'color' },
+    accent: { value: pal.accent, ink: bestInkOn(pal.accent), type: 'color' },
+    border: { value: pal.border, type: 'color' },
+  });
 
   const tokenObj = {
     $metadata: {
       name: systemName,
       slug: slugify(systemName),
+      fluidTypography: typography.fluidEnabled,
+      minViewportPx: typography.minViewportPx,
+      maxViewportPx: typography.maxViewportPx,
       baseFontSizePx: typography.baseSize,
       modularScaleRatio: typography.scaleRatio,
     },
     color: {
-      background: { value: palette.background, type: 'color' },
-      surface: { value: palette.surface, type: 'color' },
-      text: { value: palette.text, type: 'color' },
-      muted: { value: palette.muted, type: 'color' },
-      primary: {
-        value: palette.primary,
-        ink: bestInkOn(palette.primary),
-        type: 'color',
-        shades: Object.fromEntries(shades.map((s) => [String(s.step), { value: s.hex }])),
-      },
-      secondary: {
-        value: palette.secondary,
-        ink: bestInkOn(palette.secondary),
-        type: 'color',
-      },
-      accent: {
-        value: palette.accent,
-        ink: bestInkOn(palette.accent),
-        type: 'color',
-      },
-      border: { value: palette.border, type: 'color' },
+      ...serializePalette(lightPalette),
+      primaryShades: Object.fromEntries(
+        shades.map((s) => [String(s.step), { value: s.hex }])
+      ),
     },
+    ...(themes
+      ? {
+          themes: {
+            light: serializePalette(themes.light),
+            dark: serializePalette(themes.dark),
+          },
+        }
+      : {}),
     typography: {
       fontFamily: {
         display: { value: typography.displayFont, type: 'fontFamily' },
@@ -350,7 +385,8 @@ export function buildJsonTokens(
         scale.map((s) => [
           s.key,
           {
-            fontSize: `${s.rem}rem`,
+            fontSize: typography.fluidEnabled ? s.clampCss : `${s.rem}rem`,
+            minPixelSize: s.minPx,
             pixelSize: s.px,
             lineHeight: s.lineHeight,
             letterSpacing: s.letterSpacing,
@@ -367,16 +403,20 @@ export function buildJsonTokens(
 
 export function buildTypeScaleCssOnly(typography: TypographyConfig): string {
   const scale = computeTypeScale(typography);
+  const header = typography.fluidEnabled
+    ? `/* Fluid Type Scale — ${typography.minViewportPx}px (${typography.minBaseSize}px / ${typography.minScaleRatio}) → ${typography.maxViewportPx}px (${typography.baseSize}px / ${typography.scaleRatio}) */`
+    : `/* Modular Type Scale — Base ${typography.baseSize}px · Ratio ${typography.scaleRatio} */`;
   const lines = [
-    `/* Modular Type Scale — Base ${typography.baseSize}px · Ratio ${typography.scaleRatio} */`,
+    header,
     `:root {`,
     `  --font-display: ${getFontCssStack(typography.displayFont)};`,
     `  --font-body: ${getFontCssStack(typography.bodyFont)};`,
     `  --font-mono: ${getFontCssStack(typography.monoFont)};`,
-    ...scale.map(
-      (s) =>
-        `  --text-${s.key}: ${s.rem}rem; /* ${s.px}px · leading ${s.lineHeight} · tracking ${s.letterSpacing} */`
-    ),
+    ...scale.map((s) => {
+      const value = typography.fluidEnabled ? s.clampCss : `${s.rem}rem`;
+      const range = typography.fluidEnabled ? `${s.minPx}px → ${s.px}px` : `${s.px}px`;
+      return `  --text-${s.key}: ${value}; /* ${range} · leading ${s.lineHeight} · tracking ${s.letterSpacing} */`;
+    }),
     `}`,
   ];
   return lines.join('\n');

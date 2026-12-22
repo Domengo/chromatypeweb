@@ -6,13 +6,14 @@ import {
   Copy,
   Lock,
   Moon,
+  RefreshCw,
   Shuffle,
   Sun,
   Unlock,
   Undo2,
   Redo2,
 } from 'lucide-react';
-import { generateShadeScale, isLightColor, isValidHex, normalizeHex } from '@/lib/color';
+import { generateShadeScale, isValidHex, normalizeHex } from '@/lib/color';
 import { PALETTE_PRESETS } from '@/lib/presets';
 import { AVAILABLE_FONTS, FONT_PAIRINGS, SCALE_RATIOS } from '@/lib/typography';
 import {
@@ -21,11 +22,13 @@ import {
   type FontPairing,
   type HarmonyMode,
   type PaletteRole,
+  type ThemeMode,
   type TypographyConfig,
 } from '@/lib/types';
 
 interface InspectorSidebarProps {
   palette: ColorPalette;
+  editingTheme: ThemeMode;
   activePresetId: string | null;
   lockedRoles: Partial<Record<PaletteRole, boolean>>;
   harmonyMode: HarmonyMode;
@@ -33,12 +36,13 @@ interface InspectorSidebarProps {
   studioDarkChrome: boolean;
   canUndo: boolean;
   canRedo: boolean;
+  onChangeEditingTheme: (mode: ThemeMode) => void;
   onChangeColor: (role: PaletteRole, hex: string) => void;
   onToggleLock: (role: PaletteRole) => void;
   onSelectPreset: (presetId: string) => void;
   onChangeHarmonyMode: (mode: HarmonyMode) => void;
   onGenerateHarmony: () => void;
-  onInvertPaletteMode: () => void;
+  onSyncOppositeTheme: () => void;
   onSelectPairing: (pairing: FontPairing) => void;
   onChangeTypography: (patch: Partial<TypographyConfig>) => void;
   onToggleStudioChrome: () => void;
@@ -171,6 +175,7 @@ function ColorTokenRow({
 
 export default function InspectorSidebar({
   palette,
+  editingTheme,
   activePresetId,
   lockedRoles,
   harmonyMode,
@@ -178,12 +183,13 @@ export default function InspectorSidebar({
   studioDarkChrome,
   canUndo,
   canRedo,
+  onChangeEditingTheme,
   onChangeColor,
   onToggleLock,
   onSelectPreset,
   onChangeHarmonyMode,
   onGenerateHarmony,
-  onInvertPaletteMode,
+  onSyncOppositeTheme,
   onSelectPairing,
   onChangeTypography,
   onToggleStudioChrome,
@@ -192,7 +198,6 @@ export default function InspectorSidebar({
   onRedo,
 }: InspectorSidebarProps) {
   const [tab, setTab] = useState<'color' | 'type'>('color');
-  const isLightPreview = isLightColor(palette.background);
   const shades = generateShadeScale(palette.primary);
   const serifAndSansFonts = AVAILABLE_FONTS.filter((f) => f.category !== 'mono');
   const monoFonts = AVAILABLE_FONTS.filter((f) => f.category === 'mono');
@@ -259,34 +264,66 @@ export default function InspectorSidebar({
         </div>
       </div>
 
-      {/* Scrollable Inspector Body */}
+      {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto px-4 py-5 space-y-6">
         {tab === 'color' ? (
           <>
-            {/* Curated Palette Presets */}
+            {/* Dual Theme Editing Switcher */}
             <section>
-              <div className="flex items-center justify-between mb-2.5">
+              <div className="flex items-center justify-between mb-2">
                 <h2 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                  Curated Presets
+                  Editing Theme
                 </h2>
                 <button
                   type="button"
-                  onClick={onInvertPaletteMode}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors"
+                  onClick={onSyncOppositeTheme}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors"
                 >
-                  {isLightPreview ? (
-                    <>
-                      <Moon className="w-3.5 h-3.5" />
-                      <span>Dark variant</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sun className="w-3.5 h-3.5" />
-                      <span>Light variant</span>
-                    </>
-                  )}
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Derive {editingTheme === 'light' ? 'dark' : 'light'}</span>
                 </button>
               </div>
+              <div
+                role="tablist"
+                aria-label="Active editing theme"
+                className="grid grid-cols-2 gap-1 p-1 bg-zinc-100 dark:bg-zinc-900 rounded-lg"
+              >
+                <button
+                  role="tab"
+                  type="button"
+                  aria-selected={editingTheme === 'light'}
+                  onClick={() => onChangeEditingTheme('light')}
+                  className={`inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                    editingTheme === 'light'
+                      ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  <Sun className="w-3.5 h-3.5" />
+                  <span>Light</span>
+                </button>
+                <button
+                  role="tab"
+                  type="button"
+                  aria-selected={editingTheme === 'dark'}
+                  onClick={() => onChangeEditingTheme('dark')}
+                  className={`inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                    editingTheme === 'dark'
+                      ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  <Moon className="w-3.5 h-3.5" />
+                  <span>Dark</span>
+                </button>
+              </div>
+            </section>
+
+            {/* Curated Palette Presets */}
+            <section className="pt-5 border-t border-zinc-200 dark:border-zinc-800">
+              <h2 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 mb-2.5">
+                Curated Dual-Theme Presets
+              </h2>
               <div className="grid grid-cols-2 gap-2">
                 {PALETTE_PRESETS.map((preset) => {
                   const isActive = activePresetId === preset.id;
@@ -326,7 +363,7 @@ export default function InspectorSidebar({
                   Harmony Generator
                 </label>
                 <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  Keeps locked colors
+                  Keeps locked
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -356,7 +393,7 @@ export default function InspectorSidebar({
             {/* Semantic Tokens */}
             <section className="pt-5 border-t border-zinc-200 dark:border-zinc-800">
               <h2 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 mb-2">
-                Palette Tokens
+                {editingTheme === 'light' ? 'Light' : 'Dark'} Theme Tokens
               </h2>
               <div>
                 {ROLE_ORDER.map((role) => (
@@ -443,18 +480,13 @@ export default function InspectorSidebar({
                 Font Families
               </h2>
               <div>
-                <label
-                  htmlFor="display-font-select"
-                  className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1"
-                >
+                <label htmlFor="display-font-select" className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
                   Display &amp; Headings
                 </label>
                 <select
                   id="display-font-select"
                   value={typography.displayFont}
-                  onChange={(e) =>
-                    onChangeTypography({ displayFont: e.target.value, pairingId: 'custom' })
-                  }
+                  onChange={(e) => onChangeTypography({ displayFont: e.target.value, pairingId: 'custom' })}
                   className="w-full px-2.5 py-2 text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
                 >
                   {serifAndSansFonts.map((font) => (
@@ -465,18 +497,13 @@ export default function InspectorSidebar({
                 </select>
               </div>
               <div>
-                <label
-                  htmlFor="body-font-select"
-                  className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1"
-                >
+                <label htmlFor="body-font-select" className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
                   Body Prose
                 </label>
                 <select
                   id="body-font-select"
                   value={typography.bodyFont}
-                  onChange={(e) =>
-                    onChangeTypography({ bodyFont: e.target.value, pairingId: 'custom' })
-                  }
+                  onChange={(e) => onChangeTypography({ bodyFont: e.target.value, pairingId: 'custom' })}
                   className="w-full px-2.5 py-2 text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
                 >
                   {serifAndSansFonts.map((font) => (
@@ -487,18 +514,13 @@ export default function InspectorSidebar({
                 </select>
               </div>
               <div>
-                <label
-                  htmlFor="mono-font-select"
-                  className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1"
-                >
+                <label htmlFor="mono-font-select" className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
                   Monospace &amp; Figures
                 </label>
                 <select
                   id="mono-font-select"
                   value={typography.monoFont}
-                  onChange={(e) =>
-                    onChangeTypography({ monoFont: e.target.value, pairingId: 'custom' })
-                  }
+                  onChange={(e) => onChangeTypography({ monoFont: e.target.value, pairingId: 'custom' })}
                   className="w-full px-2.5 py-2 text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
                 >
                   {monoFonts.map((font) => (
@@ -510,16 +532,27 @@ export default function InspectorSidebar({
               </div>
             </section>
 
-            {/* Scale Controls */}
+            {/* Fluid clamp() & Modular Scale Controls */}
             <section className="pt-5 border-t border-zinc-200 dark:border-zinc-800 space-y-4">
-              <h2 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                Modular Scale
-              </h2>
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                  Modular Scale
+                </h2>
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-700 dark:text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={typography.fluidEnabled}
+                    onChange={(e) => onChangeTypography({ fluidEnabled: e.target.checked })}
+                    className="rounded border-zinc-300 dark:border-zinc-600"
+                  />
+                  <span>Fluid clamp()</span>
+                </label>
+              </div>
 
               <div>
                 <div className="flex items-center justify-between text-[11px] mb-1.5">
                   <label htmlFor="base-size-range" className="font-medium text-zinc-600 dark:text-zinc-400">
-                    Base Size
+                    {typography.fluidEnabled ? 'Desktop Base Size' : 'Base Size'}
                   </label>
                   <span className="font-mono tabular-nums text-zinc-900 dark:text-zinc-100">
                     {typography.baseSize}px
@@ -538,11 +571,8 @@ export default function InspectorSidebar({
               </div>
 
               <div>
-                <label
-                  htmlFor="scale-ratio-select"
-                  className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1"
-                >
-                  Scale Ratio
+                <label htmlFor="scale-ratio-select" className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                  {typography.fluidEnabled ? 'Desktop Scale Ratio' : 'Scale Ratio'}
                 </label>
                 <select
                   id="scale-ratio-select"
@@ -557,6 +587,88 @@ export default function InspectorSidebar({
                   ))}
                 </select>
               </div>
+
+              {typography.fluidEnabled && (
+                <div className="pt-3 border-t border-zinc-100 dark:border-zinc-800/80 space-y-3">
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] mb-1.5">
+                      <label htmlFor="min-base-size-range" className="font-medium text-zinc-600 dark:text-zinc-400">
+                        Mobile Base Size
+                      </label>
+                      <span className="font-mono tabular-nums text-zinc-900 dark:text-zinc-100">
+                        {typography.minBaseSize}px
+                      </span>
+                    </div>
+                    <input
+                      id="min-base-size-range"
+                      type="range"
+                      min={13}
+                      max={18}
+                      step={1}
+                      value={typography.minBaseSize}
+                      onChange={(e) => onChangeTypography({ minBaseSize: Number(e.target.value) })}
+                      className="studio-slider"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="min-scale-ratio-select" className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                      Mobile Scale Ratio
+                    </label>
+                    <select
+                      id="min-scale-ratio-select"
+                      value={typography.minScaleRatio}
+                      onChange={(e) => onChangeTypography({ minScaleRatio: Number(e.target.value) })}
+                      className="w-full px-2.5 py-2 text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 font-mono tabular-nums"
+                    >
+                      {SCALE_RATIOS.map((ratio) => (
+                        <option key={ratio.value} value={ratio.value}>
+                          {ratio.label} — {ratio.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label htmlFor="min-vp-input" className="block text-[11px] text-zinc-500 dark:text-zinc-400 mb-1">
+                        Min vp (px)
+                      </label>
+                      <input
+                        id="min-vp-input"
+                        type="number"
+                        min={280}
+                        max={640}
+                        value={typography.minViewportPx}
+                        onChange={(e) =>
+                          onChangeTypography({
+                            minViewportPx: Math.max(280, Math.min(640, Number(e.target.value) || 375)),
+                          })
+                        }
+                        className="w-full px-2 py-1.5 text-xs font-mono tabular-nums rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="max-vp-input" className="block text-[11px] text-zinc-500 dark:text-zinc-400 mb-1">
+                        Max vp (px)
+                      </label>
+                      <input
+                        id="max-vp-input"
+                        type="number"
+                        min={960}
+                        max={1920}
+                        value={typography.maxViewportPx}
+                        onChange={(e) =>
+                          onChangeTypography({
+                            maxViewportPx: Math.max(960, Math.min(1920, Number(e.target.value) || 1440)),
+                          })
+                        }
+                        className="w-full px-2 py-1.5 text-xs font-mono tabular-nums rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div>
                 <span className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
@@ -646,10 +758,7 @@ export default function InspectorSidebar({
 
             {/* Specimen Text */}
             <section className="pt-5 border-t border-zinc-200 dark:border-zinc-800">
-              <label
-                htmlFor="specimen-copy-input"
-                className="block text-xs font-semibold text-zinc-900 dark:text-zinc-100 mb-2"
-              >
+              <label htmlFor="specimen-copy-input" className="block text-xs font-semibold text-zinc-900 dark:text-zinc-100 mb-2">
                 Specimen Sample Copy
               </label>
               <textarea
@@ -664,7 +773,7 @@ export default function InspectorSidebar({
         )}
       </div>
 
-      {/* Studio Chrome Appearance Toggle (kept out of top bar) */}
+      {/* Studio Chrome Appearance Toggle */}
       <div className="px-4 py-3 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
         <span>Studio chrome</span>
         <button

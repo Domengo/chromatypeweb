@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   Eye,
   Info,
+  Moon,
+  Sun,
   Wand2,
   XCircle,
 } from 'lucide-react';
@@ -14,18 +16,19 @@ import { buildAuditPairs } from '@/lib/export';
 import { simulatePalette } from '@/lib/color';
 import type {
   ColorBlindMode,
-  ColorPalette,
   ContrastAuditPair,
-  PaletteRole,
+  DualThemePalette,
+  ThemeMode,
 } from '@/lib/types';
 
 interface ContrastAuditViewProps {
-  palette: ColorPalette;
+  themes: DualThemePalette;
+  editingTheme: ThemeMode;
   cvdMode: ColorBlindMode;
+  onChangeEditingTheme: (mode: ThemeMode) => void;
   onChangeCvdMode: (mode: ColorBlindMode) => void;
   onAutoFixPair: (pair: ContrastAuditPair, targetRatio: number) => void;
   onFixAllFailing: () => void;
-  onHighlightRole?: (role: PaletteRole) => void;
 }
 
 const CVD_MODES: Array<{ id: ColorBlindMode; label: string }> = [
@@ -36,24 +39,32 @@ const CVD_MODES: Array<{ id: ColorBlindMode; label: string }> = [
 ];
 
 export default function ContrastAuditView({
-  palette,
+  themes,
+  editingTheme,
   cvdMode,
+  onChangeEditingTheme,
   onChangeCvdMode,
   onAutoFixPair,
   onFixAllFailing,
 }: ContrastAuditViewProps) {
   const [filter, setFilter] = useState<'all' | 'failing' | 'aaa'>('all');
 
-  const displayPalette = simulatePalette(palette, cvdMode);
+  const activePalette = themes[editingTheme];
+  const displayPalette = simulatePalette(activePalette, cvdMode);
   const auditPairs = buildAuditPairs(displayPalette);
-  const rawPairs = buildAuditPairs(palette);
+  const rawPairs = buildAuditPairs(activePalette);
+
+  const lightFailCount = buildAuditPairs(themes.light).filter(
+    (p) => !p.isLargeOrUi && p.evaluation.ratio < p.requiredAA
+  ).length;
+  const darkFailCount = buildAuditPairs(themes.dark).filter(
+    (p) => !p.isLargeOrUi && p.evaluation.ratio < p.requiredAA
+  ).length;
 
   const failingPairs = rawPairs.filter(
     (p) => !p.isLargeOrUi && p.evaluation.ratio < p.requiredAA
   );
-  const aaaPairs = rawPairs.filter(
-    (p) => p.evaluation.ratio >= p.requiredAAA
-  );
+  const aaaPairs = rawPairs.filter((p) => p.evaluation.ratio >= p.requiredAAA);
   const aaPairs = rawPairs.filter(
     (p) => p.isLargeOrUi || p.evaluation.ratio >= p.requiredAA
   );
@@ -116,32 +127,83 @@ export default function ContrastAuditView({
             WCAG Contrast Audit
           </h1>
           <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1 max-w-2xl">
-            Every surface and text pairing is evaluated against WCAG 2.1 luminance ratios automatically. Fix failing tokens without shifting their hue.
+            Audit both Light and Dark themes against WCAG 2.1 luminance ratios and auto-fix failing tokens while preserving hue.
           </p>
         </div>
 
-        {failingPairs.length > 0 && (
-          <button
-            type="button"
-            onClick={onFixAllFailing}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-md bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white transition-colors shrink-0"
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div
+            role="tablist"
+            aria-label="Audit theme"
+            className="inline-flex items-center gap-1 p-1 bg-zinc-200/75 dark:bg-zinc-900 rounded-lg"
           >
-            <Wand2 className="w-3.5 h-3.5" />
-            <span>Fix {failingPairs.length} failing</span>
-          </button>
-        )}
+            <button
+              role="tab"
+              type="button"
+              aria-selected={editingTheme === 'light'}
+              onClick={() => onChangeEditingTheme('light')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                editingTheme === 'light'
+                  ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
+                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+              }`}
+            >
+              <Sun className="w-3.5 h-3.5" />
+              <span>Light</span>
+              {lightFailCount > 0 && (
+                <span className="font-mono text-[11px] text-red-600 dark:text-red-400">
+                  ({lightFailCount})
+                </span>
+              )}
+            </button>
+            <button
+              role="tab"
+              type="button"
+              aria-selected={editingTheme === 'dark'}
+              onClick={() => onChangeEditingTheme('dark')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                editingTheme === 'dark'
+                  ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
+                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+              }`}
+            >
+              <Moon className="w-3.5 h-3.5" />
+              <span>Dark</span>
+              {darkFailCount > 0 && (
+                <span className="font-mono text-[11px] text-red-600 dark:text-red-400">
+                  ({darkFailCount})
+                </span>
+              )}
+            </button>
+          </div>
+
+          {failingPairs.length > 0 && (
+            <button
+              type="button"
+              onClick={onFixAllFailing}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-md bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white transition-colors shrink-0"
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              <span>Fix {failingPairs.length} failing</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Summary Strip */}
       <div className="grid grid-cols-3 gap-6 pb-6 border-b border-zinc-200 dark:border-zinc-800">
         <div>
-          <div className="text-xs text-zinc-500 dark:text-zinc-400">Passing AA</div>
+          <div className="text-xs text-zinc-500 dark:text-zinc-400 capitalize">
+            {editingTheme} passing AA
+          </div>
           <div className="text-2xl font-semibold font-mono tabular-nums text-zinc-900 dark:text-zinc-100 mt-1">
             {aaPairs.length} / {rawPairs.length}
           </div>
         </div>
         <div>
-          <div className="text-xs text-zinc-500 dark:text-zinc-400">Passing AAA</div>
+          <div className="text-xs text-zinc-500 dark:text-zinc-400 capitalize">
+            {editingTheme} passing AAA
+          </div>
           <div className="text-2xl font-semibold font-mono tabular-nums text-zinc-900 dark:text-zinc-100 mt-1">
             {aaaPairs.length} / {rawPairs.length}
           </div>
@@ -217,18 +279,18 @@ export default function ContrastAuditView({
           <CheckCircle2 className="w-8 h-8 text-emerald-600 dark:text-emerald-400 mx-auto mb-3" />
           <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             {filter === 'failing'
-              ? 'Every pairing passes WCAG AA'
+              ? `Every pairing in the ${editingTheme} theme passes WCAG AA`
               : 'No pairings match this filter'}
           </h2>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
             {filter === 'failing'
-              ? 'All foreground text, button labels, and UI boundaries meet minimum contrast standards.'
+              ? 'All foreground text and button labels meet minimum luminance contrast standards.'
               : 'Switch back to All to inspect the complete matrix.'}
           </p>
         </div>
       ) : (
         <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg divide-y divide-zinc-200 dark:divide-zinc-800 overflow-hidden">
-          {visiblePairs.map((pair, idx) => {
+          {visiblePairs.map((pair) => {
             const rawPair = rawPairs.find((r) => r.id === pair.id) ?? pair;
             const status = getStatusDisplay(pair);
             const StatusIcon = status.Icon;
@@ -242,22 +304,14 @@ export default function ContrastAuditView({
                 key={pair.id}
                 className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-zinc-50/70 dark:hover:bg-zinc-900/40 transition-colors"
                 data-pair-id={pair.id}
-                data-pair-index={idx}
               >
                 <div className="flex items-center gap-4 min-w-0">
-                  {/* Live Sample */}
                   <div
                     className="w-24 h-14 rounded-md shrink-0 flex flex-col items-center justify-center border border-black/10 dark:border-white/10"
-                    style={{
-                      backgroundColor: pair.bgHex,
-                      color: pair.fgHex,
-                    }}
+                    style={{ backgroundColor: pair.bgHex, color: pair.fgHex }}
                   >
                     {pair.isLargeOrUi ? (
-                      <div
-                        className="w-12 h-6 rounded border-2"
-                        style={{ borderColor: pair.fgHex }}
-                      />
+                      <div className="w-12 h-6 rounded border-2" style={{ borderColor: pair.fgHex }} />
                     ) : (
                       <>
                         <span className="text-lg font-semibold leading-none">Aa</span>
@@ -281,15 +335,12 @@ export default function ContrastAuditView({
                   </div>
                 </div>
 
-                {/* Ratio + Status + Auto-fix */}
                 <div className="flex items-center justify-between md:justify-end gap-5 shrink-0">
                   <div className="text-left md:text-right">
                     <div className="text-lg font-semibold font-mono tabular-nums text-zinc-900 dark:text-zinc-100 leading-tight">
                       {pair.evaluation.ratio.toFixed(2)}:1
                     </div>
-                    <div
-                      className={`inline-flex items-center gap-1 text-xs font-medium mt-0.5 ${status.className}`}
-                    >
+                    <div className={`inline-flex items-center gap-1 text-xs font-medium mt-0.5 ${status.className}`}>
                       <StatusIcon className="w-3.5 h-3.5 shrink-0" />
                       <span>{status.label}</span>
                     </div>
@@ -324,9 +375,7 @@ export default function ContrastAuditView({
                         <span>Target AAA</span>
                       </button>
                     ) : (
-                      <span className="text-xs text-zinc-400 dark:text-zinc-500">
-                        Optimal
-                      </span>
+                      <span className="text-xs text-zinc-400 dark:text-zinc-500">Optimal</span>
                     )}
                   </div>
                 </div>

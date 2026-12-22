@@ -10,6 +10,7 @@ import ContrastAuditView from './ContrastAuditView';
 import TypeScaleView from './TypeScaleView';
 import SavedSystemsView from './SavedSystemsView';
 import ExportModal from './ExportModal';
+import ImportModal from './ImportModal';
 import {
   autoFixContrast,
   deriveInvertedVariant,
@@ -18,41 +19,63 @@ import {
   normalizeHex,
 } from '@/lib/color';
 import { buildAuditPairs, buildCssVariables } from '@/lib/export';
-import { INITIAL_SAVED_SYSTEMS, PALETTE_PRESETS } from '@/lib/presets';
-import { buildGoogleFontsUrl, DEFAULT_TYPOGRAPHY } from '@/lib/typography';
+import type { ParsedCssTokensResult } from '@/lib/import-css';
+import { getPresetDualThemes, INITIAL_SAVED_SYSTEMS, PALETTE_PRESETS } from '@/lib/presets';
+import { decodeSystemFromHash, encodeSystemToHash } from '@/lib/share';
+import {
+  buildGoogleFontsUrl,
+  DEFAULT_TYPOGRAPHY,
+  normalizeTypographyConfig,
+} from '@/lib/typography';
 import type {
   ColorBlindMode,
   ColorPalette,
   ContrastAuditPair,
+  DualThemePalette,
   FontPairing,
   HarmonyMode,
   PaletteRole,
+  PreviewThemeView,
+  PreviewViewport,
   SavedSystem,
   StudioView,
+  ThemeMode,
   TypographyConfig,
 } from '@/lib/types';
 
 const STORAGE_SAVED_KEY = 'swatch_scale_saved_v1';
-const STORAGE_ACTIVE_KEY = 'swatch_scale_active_v1';
+const STORAGE_ACTIVE_KEY = 'swatch_scale_active_v2';
 const MAX_HISTORY = 30;
 
 interface WorkspaceSnapshot {
-  palette: ColorPalette;
+  themes: DualThemePalette;
+  editingTheme: ThemeMode;
   typography: TypographyConfig;
   activePresetId: string | null;
   systemName: string;
 }
 
 const DEFAULT_SNAPSHOT: WorkspaceSnapshot = {
-  palette: { ...PALETTE_PRESETS[0].colors },
+  themes: getPresetDualThemes(PALETTE_PRESETS[0]),
+  editingTheme: 'light',
   typography: { ...DEFAULT_TYPOGRAPHY },
   activePresetId: PALETTE_PRESETS[0].id,
   systemName: PALETTE_PRESETS[0].name,
 };
 
+function cloneThemes(themes: DualThemePalette): DualThemePalette {
+  return {
+    light: { ...themes.light },
+    dark: { ...themes.dark },
+  };
+}
+
 export default function SwatchStudio() {
   const [activeView, setActiveView] = useState<StudioView>('preview');
-  const [palette, setPalette] = useState<ColorPalette>(DEFAULT_SNAPSHOT.palette);
+  const [themes, setThemes] = useState<DualThemePalette>(DEFAULT_SNAPSHOT.themes);
+  const [editingTheme, setEditingTheme] = useState<ThemeMode>(DEFAULT_SNAPSHOT.editingTheme);
+  const [previewThemeView, setPreviewThemeView] = useState<PreviewThemeView>('light');
+  const [previewViewport, setPreviewViewport] = useState<PreviewViewport>('desktop');
   const [typography, setTypography] = useState<TypographyConfig>(DEFAULT_SNAPSHOT.typography);
   const [activePresetId, setActivePresetId] = useState<string | null>(DEFAULT_SNAPSHOT.activePresetId);
   const [systemName, setSystemName] = useState<string>(DEFAULT_SNAPSHOT.systemName);
@@ -61,23 +84,25 @@ export default function SwatchStudio() {
   const [cvdMode, setCvdMode] = useState<ColorBlindMode>('normal');
   const [savedSystems, setSavedSystems] = useState<SavedSystem[]>(INITIAL_SAVED_SYSTEMS);
   const [exportOpen, setExportOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [studioDarkChrome, setStudioDarkChrome] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
 
-  // Undo / Redo stacks
   const [past, setPast] = useState<WorkspaceSnapshot[]>([]);
   const [future, setFuture] = useState<WorkspaceSnapshot[]>([]);
   const toastTimer = useRef<number | null>(null);
 
+  const activePalette = themes[editingTheme];
+
   const showToast = useCallback((message: string) => {
     setToast(message);
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 2200);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2400);
   }, []);
 
-  // Load saved systems & last workspace from localStorage on mount
+  // Hydrate from URL share hash (priority) or localStorage
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
@@ -87,54 +112,68 @@ export default function SwatchStudio() {
           if (Array.isArray(parsed)) setSavedSystems(parsed);
         }
 
+        const shared = decodeSystemFromHash(window.location.hash);
+        if (shared) {
+          setThemes(shared.themes);
+          setTypography(shared.typography);
+          setSystemName(shared.systemName);
+          setActivePresetId(null);
+          showToast(`Loaded shared system "${shared.systemName}"`);
+          setHydrated(true);
+          return;
+        }
+
         const rawActive = window.localStorage.getItem(STORAGE_ACTIVE_KEY);
         if (rawActive) {
           const parsed = JSON.parse(rawActive) as Partial<WorkspaceSnapshot>;
-          if (parsed.palette && parsed.typography) {
-            setPalette(parsed.palette);
-            setTypography(parsed.typography);
+          if (parsed.themes?.light && parsed.themes?.dark && parsed.typography) {
+            setThemes(parsed.themes);
+            setEditingTheme(parsed.editingTheme === 'dark' ? 'dark' : 'light');
+            setTypography(normalizeTypographyConfig(parsed.typography));
             setActivePresetId(parsed.activePresetId ?? null);
             setSystemName(parsed.systemName || 'Custom System');
           }
         }
       } catch {
-        // Ignore malformed localStorage gracefully
+        // Ignore malformed URL hash or storage
       } finally {
         setHydrated(true);
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [showToast]);
 
-  // Persist saved systems to localStorage after hydration
   useEffect(() => {
     if (!hydrated) return;
     try {
       window.localStorage.setItem(STORAGE_SAVED_KEY, JSON.stringify(savedSystems));
     } catch {
-      // Storage quota unavailable
+      // ignore storage quota
     }
   }, [savedSystems, hydrated]);
 
-  // Persist active workspace to localStorage
   useEffect(() => {
     if (!hydrated) return;
     try {
-      const payload: WorkspaceSnapshot = { palette, typography, activePresetId, systemName };
+      const payload: WorkspaceSnapshot = {
+        themes,
+        editingTheme,
+        typography,
+        activePresetId,
+        systemName,
+      };
       window.localStorage.setItem(STORAGE_ACTIVE_KEY, JSON.stringify(payload));
     } catch {
-      // Storage quota unavailable
+      // ignore storage quota
     }
-  }, [palette, typography, activePresetId, systemName, hydrated]);
+  }, [themes, editingTheme, typography, activePresetId, systemName, hydrated]);
 
-  // Sync studio chrome dark class on <html>
   useEffect(() => {
     const root = document.documentElement;
     if (studioDarkChrome) root.classList.add('dark');
     else root.classList.remove('dark');
   }, [studioDarkChrome]);
 
-  // Dynamically load selected Google Fonts for live typography preview
   useEffect(() => {
     const url = buildGoogleFontsUrl(
       typography.displayFont,
@@ -157,34 +196,41 @@ export default function SwatchStudio() {
   const pushHistory = useCallback(() => {
     setPast((prev) => [
       ...prev.slice(-(MAX_HISTORY - 1)),
-      { palette, typography, activePresetId, systemName },
+      { themes: cloneThemes(themes), editingTheme, typography: { ...typography }, activePresetId, systemName },
     ]);
     setFuture([]);
-  }, [palette, typography, activePresetId, systemName]);
+  }, [themes, editingTheme, typography, activePresetId, systemName]);
 
   const handleUndo = useCallback(() => {
     if (past.length === 0) return;
     const previous = past[past.length - 1];
     setPast((prev) => prev.slice(0, -1));
-    setFuture((prev) => [{ palette, typography, activePresetId, systemName }, ...prev]);
-    setPalette(previous.palette);
+    setFuture((prev) => [
+      { themes: cloneThemes(themes), editingTheme, typography: { ...typography }, activePresetId, systemName },
+      ...prev,
+    ]);
+    setThemes(previous.themes);
+    setEditingTheme(previous.editingTheme);
     setTypography(previous.typography);
     setActivePresetId(previous.activePresetId);
     setSystemName(previous.systemName);
-  }, [past, palette, typography, activePresetId, systemName]);
+  }, [past, themes, editingTheme, typography, activePresetId, systemName]);
 
   const handleRedo = useCallback(() => {
     if (future.length === 0) return;
     const next = future[0];
     setFuture((prev) => prev.slice(1));
-    setPast((prev) => [...prev, { palette, typography, activePresetId, systemName }]);
-    setPalette(next.palette);
+    setPast((prev) => [
+      ...prev,
+      { themes: cloneThemes(themes), editingTheme, typography: { ...typography }, activePresetId, systemName },
+    ]);
+    setThemes(next.themes);
+    setEditingTheme(next.editingTheme);
     setTypography(next.typography);
     setActivePresetId(next.activePresetId);
     setSystemName(next.systemName);
-  }, [future, palette, typography, activePresetId, systemName]);
+  }, [future, themes, editingTheme, typography, activePresetId, systemName]);
 
-  // Keyboard shortcuts: Cmd/Ctrl+Z undo, Cmd/Ctrl+Shift+Z redo
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -199,11 +245,15 @@ export default function SwatchStudio() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleUndo, handleRedo]);
 
-  const auditPairs = useMemo(() => buildAuditPairs(palette), [palette]);
-  const failingCount = useMemo(
-    () => auditPairs.filter((p) => !p.isLargeOrUi && p.evaluation.ratio < p.requiredAA).length,
-    [auditPairs]
-  );
+  const totalFailingCount = useMemo(() => {
+    const lightFail = buildAuditPairs(themes.light).filter(
+      (p) => !p.isLargeOrUi && p.evaluation.ratio < p.requiredAA
+    ).length;
+    const darkFail = buildAuditPairs(themes.dark).filter(
+      (p) => !p.isLargeOrUi && p.evaluation.ratio < p.requiredAA
+    ).length;
+    return lightFail + darkFail;
+  }, [themes]);
 
   const handleCopyHex = useCallback(
     async (hex: string, label?: string) => {
@@ -211,7 +261,7 @@ export default function SwatchStudio() {
       try {
         await navigator.clipboard.writeText(normalized);
       } catch {
-        // Fallback ignore
+        // ignore fallback
       }
       showToast(`Copied ${label ? `${label} ` : ''}${normalized}`);
     },
@@ -219,10 +269,11 @@ export default function SwatchStudio() {
   );
 
   const handleCopyQuickCss = useCallback(async () => {
-    const css = buildCssVariables(palette, typography, {
+    const css = buildCssVariables(themes.light, typography, {
       systemName,
       includeShades: true,
-      includeOppositeTheme: false,
+      includeOppositeTheme: true,
+      themes,
     });
     try {
       await navigator.clipboard.writeText(css);
@@ -234,12 +285,70 @@ export default function SwatchStudio() {
       document.execCommand('copy');
       document.body.removeChild(textarea);
     }
-    showToast('Copied CSS variables to clipboard');
-  }, [palette, typography, systemName, showToast]);
+    showToast('Copied dual-theme CSS variables');
+  }, [themes, typography, systemName, showToast]);
+
+  const handleShareLink = useCallback(async () => {
+    const hash = encodeSystemToHash(systemName, themes, typography);
+    const shareUrl = `${window.location.origin}${window.location.pathname}${hash}`;
+    window.history.replaceState(null, '', hash);
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = shareUrl;
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    }
+    showToast('Copied shareable system link');
+  }, [systemName, themes, typography, showToast]);
+
+  const handleApplyImport = (parsed: ParsedCssTokensResult) => {
+    pushHistory();
+    setThemes((prev) => {
+      const nextLight: ColorPalette = { ...prev.light, ...parsed.light };
+      const hasDark = Object.keys(parsed.dark).length > 0;
+      const nextDark: ColorPalette = hasDark
+        ? { ...prev.dark, ...parsed.dark }
+        : Object.keys(parsed.light).length > 0
+        ? deriveInvertedVariant(nextLight, 'dark')
+        : prev.dark;
+      return { light: nextLight, dark: nextDark };
+    });
+    if (Object.keys(parsed.typography).length > 0) {
+      setTypography((prev) => ({ ...prev, ...parsed.typography }));
+    }
+    setActivePresetId(null);
+    setSystemName('Imported CSS System');
+    showToast(
+      `Imported ${parsed.matchedColors} color${parsed.matchedColors === 1 ? '' : 's'}${
+        parsed.matchedFonts > 0 ? ` and ${parsed.matchedFonts} font(s)` : ''
+      }`
+    );
+  };
+
+  const handleChangeEditingTheme = (mode: ThemeMode) => {
+    setEditingTheme(mode);
+    if (previewThemeView !== 'split') {
+      setPreviewThemeView(mode);
+    }
+  };
+
+  const handleChangePreviewThemeView = (view: PreviewThemeView) => {
+    setPreviewThemeView(view);
+    if (view === 'light' || view === 'dark') {
+      setEditingTheme(view);
+    }
+  };
 
   const handleChangeColor = (role: PaletteRole, hex: string) => {
     pushHistory();
-    setPalette((prev) => ({ ...prev, [role]: normalizeHex(hex) }));
+    setThemes((prev) => ({
+      ...prev,
+      [editingTheme]: { ...prev[editingTheme], [role]: normalizeHex(hex) },
+    }));
     setActivePresetId(null);
   };
 
@@ -251,7 +360,11 @@ export default function SwatchStudio() {
     const preset = PALETTE_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
     pushHistory();
-    setPalette({ ...preset.colors });
+    setThemes(getPresetDualThemes(preset));
+    setEditingTheme(preset.mode);
+    if (previewThemeView !== 'split') {
+      setPreviewThemeView(preset.mode);
+    }
     setActivePresetId(preset.id);
     setSystemName(preset.name);
     setLockedRoles({});
@@ -259,10 +372,9 @@ export default function SwatchStudio() {
 
   const handleGenerateHarmony = () => {
     pushHistory();
-    const isDark = !isLightColor(palette.background);
-    // Pick a fresh vibrant hue while respecting locked colors
+    const isDark = editingTheme === 'dark';
     const seedHex = lockedRoles.primary
-      ? palette.primary
+      ? activePalette.primary
       : `#${Math.floor(Math.random() * 0xffffff)
           .toString(16)
           .padStart(6, '0')}`;
@@ -271,19 +383,27 @@ export default function SwatchStudio() {
       harmonyMode,
       isDark,
       lockedRoles,
-      palette
+      activePalette
     );
-    setPalette(generated);
+    const companionMode: ThemeMode = isDark ? 'light' : 'dark';
+    const companion = deriveInvertedVariant(generated, companionMode);
+    setThemes(
+      isDark
+        ? { light: companion, dark: generated }
+        : { light: generated, dark: companion }
+    );
     setActivePresetId(null);
     setSystemName(`Custom ${harmonyMode.charAt(0).toUpperCase() + harmonyMode.slice(1)}`);
   };
 
-  const handleInvertPaletteMode = () => {
+  const handleSyncOppositeTheme = () => {
     pushHistory();
-    const targetMode = isLightColor(palette.background) ? 'dark' : 'light';
-    setPalette(deriveInvertedVariant(palette, targetMode));
-    setActivePresetId(null);
-    showToast(`Switched preview palette to ${targetMode} variant`);
+    const targetMode: ThemeMode = editingTheme === 'light' ? 'dark' : 'light';
+    setThemes((prev) => ({
+      ...prev,
+      [targetMode]: deriveInvertedVariant(prev[editingTheme], targetMode),
+    }));
+    showToast(`Derived ${targetMode} theme from ${editingTheme}`);
   };
 
   const handleSelectPairing = (pairing: FontPairing) => {
@@ -308,45 +428,41 @@ export default function SwatchStudio() {
     if (!pair.fixTarget) return;
     pushHistory();
     const targetRole = pair.fixTarget;
-    // If fixing a fill color against auto-chosen ink (e.g., primary button text)
     if (pair.fgRole === 'onPrimary' || pair.fgRole === 'onSecondary' || pair.fgRole === 'onAccent') {
       const fixedBg = autoFixContrast(pair.bgHex, pair.fgHex, targetRatio);
-      setPalette((prev) => ({ ...prev, [targetRole]: fixedBg }));
-      showToast(`Adjusted ${targetRole} to ${targetRatio}:1 contrast`);
-      return;
+      setThemes((prev) => ({
+        ...prev,
+        [editingTheme]: { ...prev[editingTheme], [targetRole]: fixedBg },
+      }));
+    } else {
+      const fixedFg = autoFixContrast(pair.fgHex, pair.bgHex, targetRatio);
+      setThemes((prev) => ({
+        ...prev,
+        [editingTheme]: { ...prev[editingTheme], [targetRole]: fixedFg },
+      }));
     }
-    const fixedFg = autoFixContrast(pair.fgHex, pair.bgHex, targetRatio);
-    setPalette((prev) => ({ ...prev, [targetRole]: fixedFg }));
-    showToast(`Adjusted ${targetRole} to meet ${targetRatio}:1 contrast`);
+    showToast(`Adjusted ${editingTheme} ${targetRole} to ${targetRatio}:1 contrast`);
   };
 
   const handleFixAllFailing = () => {
     pushHistory();
-    let updated = { ...palette };
+    const updated = { ...themes[editingTheme] };
     const currentAudit = buildAuditPairs(updated);
     let fixes = 0;
 
     for (const pair of currentAudit) {
       if (pair.isLargeOrUi || pair.evaluation.ratio >= pair.requiredAA || !pair.fixTarget) continue;
       if (pair.fgRole === 'onPrimary' || pair.fgRole === 'onSecondary' || pair.fgRole === 'onAccent') {
-        updated[pair.fixTarget] = autoFixContrast(
-          updated[pair.bgRole],
-          pair.fgHex,
-          pair.requiredAA
-        );
+        updated[pair.fixTarget] = autoFixContrast(updated[pair.bgRole], pair.fgHex, pair.requiredAA);
       } else {
-        updated[pair.fixTarget] = autoFixContrast(
-          updated[pair.fixTarget],
-          updated[pair.bgRole],
-          pair.requiredAA
-        );
+        updated[pair.fixTarget] = autoFixContrast(updated[pair.fixTarget], updated[pair.bgRole], pair.requiredAA);
       }
       fixes += 1;
     }
 
-    setPalette(updated);
+    setThemes((prev) => ({ ...prev, [editingTheme]: updated }));
     setActivePresetId(null);
-    showToast(`Fixed ${fixes} failing contrast pair${fixes === 1 ? '' : 's'}`);
+    showToast(`Fixed ${fixes} failing ${editingTheme} contrast pair${fixes === 1 ? '' : 's'}`);
   };
 
   const handleSaveCurrentSystem = (name: string) => {
@@ -356,8 +472,9 @@ export default function SwatchStudio() {
       name,
       createdAt: now,
       updatedAt: now,
-      mode: isLightColor(palette.background) ? 'light' : 'dark',
-      colors: { ...palette },
+      mode: editingTheme,
+      colors: { ...themes[editingTheme] },
+      themes: cloneThemes(themes),
       typography: { ...typography },
     };
     setSavedSystems((prev) => [entry, ...prev]);
@@ -367,8 +484,17 @@ export default function SwatchStudio() {
 
   const handleLoadSystem = (sys: SavedSystem) => {
     pushHistory();
-    setPalette({ ...sys.colors });
-    setTypography({ ...sys.typography });
+    const loadedThemes: DualThemePalette = sys.themes
+      ? cloneThemes(sys.themes)
+      : isLightColor(sys.colors.background)
+      ? { light: { ...sys.colors }, dark: deriveInvertedVariant(sys.colors, 'dark') }
+      : { light: deriveInvertedVariant(sys.colors, 'light'), dark: { ...sys.colors } };
+    setThemes(loadedThemes);
+    setEditingTheme(sys.mode);
+    if (previewThemeView !== 'split') {
+      setPreviewThemeView(sys.mode);
+    }
+    setTypography(normalizeTypographyConfig(sys.typography));
     setSystemName(sys.name);
     setActivePresetId(null);
     setActiveView('preview');
@@ -393,7 +519,8 @@ export default function SwatchStudio() {
       createdAt: now,
       updatedAt: now,
       colors: { ...target.colors },
-      typography: { ...target.typography },
+      themes: target.themes ? cloneThemes(target.themes) : undefined,
+      typography: normalizeTypographyConfig(target.typography),
     };
     setSavedSystems((prev) => [copy, ...prev]);
     showToast(`Duplicated "${target.name}"`);
@@ -411,11 +538,11 @@ export default function SwatchStudio() {
         activeView={activeView}
         onSelectView={setActiveView}
         onOpenExport={() => setExportOpen(true)}
-        failingCount={failingCount}
+        failingCount={totalFailingCount}
         savedCount={savedSystems.length}
       />
 
-      {/* Compact Mobile Controls Disclosure (keeps preview cards above the fold on mobile) */}
+      {/* Mobile Controls Disclosure */}
       <div className="lg:hidden border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-4 py-2.5">
         <button
           type="button"
@@ -431,15 +558,15 @@ export default function SwatchStudio() {
             <span className="flex items-center gap-1" aria-hidden="true">
               <span
                 className="w-3.5 h-3.5 rounded-sm border border-black/15"
-                style={{ backgroundColor: palette.background }}
+                style={{ backgroundColor: activePalette.background }}
               />
               <span
                 className="w-3.5 h-3.5 rounded-sm border border-black/15"
-                style={{ backgroundColor: palette.primary }}
+                style={{ backgroundColor: activePalette.primary }}
               />
               <span
                 className="w-3.5 h-3.5 rounded-sm border border-black/15"
-                style={{ backgroundColor: palette.accent }}
+                style={{ backgroundColor: activePalette.accent }}
               />
             </span>
             {mobileInspectorOpen ? (
@@ -454,7 +581,8 @@ export default function SwatchStudio() {
       <div className="flex-1 flex flex-col lg:flex-row min-w-0">
         <div className={mobileInspectorOpen ? 'block lg:block' : 'hidden lg:block'}>
           <InspectorSidebar
-            palette={palette}
+            palette={activePalette}
+            editingTheme={editingTheme}
             activePresetId={activePresetId}
             lockedRoles={lockedRoles}
             harmonyMode={harmonyMode}
@@ -462,12 +590,13 @@ export default function SwatchStudio() {
             studioDarkChrome={studioDarkChrome}
             canUndo={past.length > 0}
             canRedo={future.length > 0}
+            onChangeEditingTheme={handleChangeEditingTheme}
             onChangeColor={handleChangeColor}
             onToggleLock={handleToggleLock}
             onSelectPreset={handleSelectPreset}
             onChangeHarmonyMode={setHarmonyMode}
             onGenerateHarmony={handleGenerateHarmony}
-            onInvertPaletteMode={handleInvertPaletteMode}
+            onSyncOppositeTheme={handleSyncOppositeTheme}
             onSelectPairing={handleSelectPairing}
             onChangeTypography={handleChangeTypography}
             onToggleStudioChrome={() => setStudioDarkChrome((d) => !d)}
@@ -488,13 +617,20 @@ export default function SwatchStudio() {
             >
               {activeView === 'preview' && (
                 <PreviewStage
-                  palette={palette}
+                  themes={themes}
+                  editingTheme={editingTheme}
+                  previewThemeView={previewThemeView}
+                  previewViewport={previewViewport}
                   typography={typography}
                   cvdMode={cvdMode}
                   activeSystemName={systemName}
+                  onChangePreviewThemeView={handleChangePreviewThemeView}
+                  onChangePreviewViewport={setPreviewViewport}
                   onChangeCvdMode={setCvdMode}
                   onJumpToContrast={() => setActiveView('contrast')}
                   onCopyQuickCss={handleCopyQuickCss}
+                  onOpenImport={() => setImportOpen(true)}
+                  onShareLink={handleShareLink}
                   onSaveSystemPrompt={() => setActiveView('saved')}
                   onCopyHex={handleCopyHex}
                 />
@@ -502,8 +638,10 @@ export default function SwatchStudio() {
 
               {activeView === 'contrast' && (
                 <ContrastAuditView
-                  palette={palette}
+                  themes={themes}
+                  editingTheme={editingTheme}
                   cvdMode={cvdMode}
+                  onChangeEditingTheme={handleChangeEditingTheme}
                   onChangeCvdMode={setCvdMode}
                   onAutoFixPair={handleAutoFixPair}
                   onFixAllFailing={handleFixAllFailing}
@@ -512,11 +650,12 @@ export default function SwatchStudio() {
 
               {activeView === 'scale' && (
                 <TypeScaleView
-                  palette={palette}
+                  palette={activePalette}
                   typography={typography}
-                  onChangeSpecimenText={(text) =>
-                    handleChangeTypography({ specimenText: text })
-                  }
+                  previewViewport={previewViewport}
+                  onChangePreviewViewport={setPreviewViewport}
+                  onChangeSpecimenText={(text) => handleChangeTypography({ specimenText: text })}
+                  onToggleFluid={(enabled) => handleChangeTypography({ fluidEnabled: enabled })}
                 />
               )}
 
@@ -538,12 +677,17 @@ export default function SwatchStudio() {
       <ExportModal
         isOpen={exportOpen}
         onClose={() => setExportOpen(false)}
-        palette={palette}
+        themes={themes}
         typography={typography}
         systemName={systemName}
       />
 
-      {/* Transient Feedback Toast */}
+      <ImportModal
+        isOpen={importOpen}
+        onClose={() => setImportOpen(false)}
+        onApply={handleApplyImport}
+      />
+
       <AnimatePresence>
         {toast && (
           <motion.div

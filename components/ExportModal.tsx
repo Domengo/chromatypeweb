@@ -8,12 +8,16 @@ import {
   buildJsonTokens,
   buildTailwindTheme,
 } from '@/lib/export';
-import type { ColorPalette, ExportFormat, TypographyConfig } from '@/lib/types';
+import type {
+  DualThemePalette,
+  ExportFormat,
+  TypographyConfig,
+} from '@/lib/types';
 
 interface ExportModalProps {
   isOpen: boolean;
   onClose: () => void;
-  palette: ColorPalette;
+  themes: DualThemePalette;
   typography: TypographyConfig;
   systemName: string;
 }
@@ -21,7 +25,7 @@ interface ExportModalProps {
 export default function ExportModal({
   isOpen,
   onClose,
-  palette,
+  themes,
   typography,
   systemName,
 }: ExportModalProps) {
@@ -43,14 +47,15 @@ export default function ExportModal({
 
   const code =
     format === 'css'
-      ? buildCssVariables(palette, typography, {
+      ? buildCssVariables(themes.light, typography, {
           systemName,
           includeShades,
           includeOppositeTheme,
+          themes,
         })
       : format === 'tailwind'
-      ? buildTailwindTheme(palette, typography, includeShades)
-      : buildJsonTokens(palette, typography, systemName);
+      ? buildTailwindTheme(themes.light, typography, includeShades)
+      : buildJsonTokens(themes.light, typography, systemName, themes);
 
   const handleCopy = async () => {
     try {
@@ -117,7 +122,7 @@ export default function ExportModal({
                   Export Design Tokens
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  Copy ready-to-use CSS variables, Tailwind v4 theme tokens, or JSON.
+                  Includes your edited Light and Dark palettes and {typography.fluidEnabled ? 'fluid clamp()' : 'static rem'} type scale.
                 </p>
               </div>
               <button
@@ -131,7 +136,6 @@ export default function ExportModal({
               </button>
             </div>
 
-            {/* Format Controls */}
             <div className="px-6 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
               <div
                 role="tablist"
@@ -180,20 +184,18 @@ export default function ExportModal({
                       onChange={(e) => setIncludeOppositeTheme(e.target.checked)}
                       className="rounded border-zinc-300 dark:border-zinc-600"
                     />
-                    <span>Dark/Light pair</span>
+                    <span>Include dark theme</span>
                   </label>
                 )}
               </div>
             </div>
 
-            {/* Code Output */}
             <div className="flex-1 overflow-auto bg-zinc-950 text-zinc-100 p-5">
               <pre className="text-xs font-mono leading-relaxed whitespace-pre overflow-x-auto">
                 <code>{code}</code>
               </pre>
             </div>
 
-            {/* Footer Actions */}
             <div className="px-6 py-4 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3 bg-white dark:bg-zinc-950">
               <span className="text-xs font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
                 {code.split('\n').length} lines
