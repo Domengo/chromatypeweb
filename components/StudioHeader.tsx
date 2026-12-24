@@ -1,11 +1,14 @@
 'use client';
 
+import { Moon, Sun } from 'lucide-react';
 import type { StudioView } from '@/lib/types';
 
 interface StudioHeaderProps {
   activeView: StudioView;
   onSelectView: (view: StudioView) => void;
   onOpenExport: () => void;
+  studioDarkChrome: boolean;
+  onToggleStudioChrome: () => void;
   failingCount: number;
   savedCount: number;
 }
@@ -21,6 +24,8 @@ export default function StudioHeader({
   activeView,
   onSelectView,
   onOpenExport,
+  studioDarkChrome,
+  onToggleStudioChrome,
   failingCount,
   savedCount,
 }: StudioHeaderProps) {
@@ -85,8 +90,18 @@ export default function StudioHeader({
           })}
         </nav>
 
-        {/* Zone 3: 1 primary action */}
-        <div className="flex items-center shrink-0">
+        {/* Zone 3: App-wide theme toggle + Export CTA */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleStudioChrome}
+            aria-pressed={studioDarkChrome}
+            aria-label={studioDarkChrome ? 'Switch app to light mode' : 'Switch app to dark mode'}
+            title={studioDarkChrome ? 'Light mode' : 'Dark mode'}
+            className="inline-flex items-center justify-center w-8 h-8 rounded-md border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors duration-150 shrink-0"
+          >
+            {studioDarkChrome ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
           <button
             type="button"
             onClick={onOpenExport}

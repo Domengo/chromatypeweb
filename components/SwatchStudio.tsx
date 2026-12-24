@@ -11,6 +11,8 @@ import TypeScaleView from './TypeScaleView';
 import SavedSystemsView from './SavedSystemsView';
 import ExportModal from './ExportModal';
 import ImportModal from './ImportModal';
+import AiGeneratorModal, { type GeneratedDesignSystem } from './AiGeneratorModal';
+import HistoryPanel from './HistoryPanel';
 import {
   autoFixContrast,
   deriveInvertedVariant,
@@ -19,6 +21,12 @@ import {
   normalizeHex,
 } from '@/lib/color';
 import { buildAuditPairs, buildCssVariables } from '@/lib/export';
+import {
+  deleteHistoryEntry,
+  pushHistoryEntry,
+  sanitizeStoredHistory,
+  togglePinHistoryEntry,
+} from '@/lib/history';
 import type { ParsedCssTokensResult } from '@/lib/import-css';
 import { getPresetDualThemes, INITIAL_SAVED_SYSTEMS, PALETTE_PRESETS } from '@/lib/presets';
 import { decodeSystemFromHash, encodeSystemToHash } from '@/lib/share';
@@ -34,6 +42,7 @@ import type {
   DualThemePalette,
   FontPairing,
   HarmonyMode,
+  HistoryEntry,
   PaletteRole,
   PreviewThemeView,
   PreviewViewport,
@@ -45,6 +54,8 @@ import type {
 
 const STORAGE_SAVED_KEY = 'swatch_scale_saved_v1';
 const STORAGE_ACTIVE_KEY = 'swatch_scale_active_v2';
+const STORAGE_CHROME_KEY = 'swatch_scale_chrome_v1';
+const STORAGE_HISTORY_KEY = 'swatch_scale_history_v1';
 const MAX_HISTORY = 30;
 
 interface WorkspaceSnapshot {
@@ -83,8 +94,21 @@ export default function SwatchStudio() {
   const [harmonyMode, setHarmonyMode] = useState<HarmonyMode>('analogous');
   const [cvdMode, setCvdMode] = useState<ColorBlindMode>('normal');
   const [savedSystems, setSavedSystems] = useState<SavedSystem[]>(INITIAL_SAVED_SYSTEMS);
+  const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>([
+    {
+      id: `hist-seed-${PALETTE_PRESETS[0].id}`,
+      name: PALETTE_PRESETS[0].name,
+      source: 'preset',
+      createdAt: new Date('2026-12-22T12:00:00Z').toISOString(),
+      themes: cloneThemes(DEFAULT_SNAPSHOT.themes),
+      typography: { ...DEFAULT_SNAPSHOT.typography },
+    },
+  ]);
   const [exportOpen, setExportOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [aiEnabled, setAiEnabled] = useState(false);
   const [studioDarkChrome, setStudioDarkChrome] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -106,10 +130,20 @@ export default function SwatchStudio() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
+        const rawChrome = window.localStorage.getItem(STORAGE_CHROME_KEY);
+        if (rawChrome === 'dark') setStudioDarkChrome(true);
+        else if (rawChrome === 'light') setStudioDarkChrome(false);
+
         const rawSaved = window.localStorage.getItem(STORAGE_SAVED_KEY);
         if (rawSaved) {
           const parsed = JSON.parse(rawSaved) as SavedSystem[];
           if (Array.isArray(parsed)) setSavedSystems(parsed);
+        }
+
+        const rawHistory = window.localStorage.getItem(STORAGE_HISTORY_KEY);
+        if (rawHistory) {
+          const sanitized = sanitizeStoredHistory(JSON.parse(rawHistory));
+          if (sanitized.length > 0) setHistoryEntries(sanitized);
         }
 
         const shared = decodeSystemFromHash(window.location.hash);
@@ -155,6 +189,15 @@ export default function SwatchStudio() {
   useEffect(() => {
     if (!hydrated) return;
     try {
+      window.localStorage.setItem(STORAGE_HISTORY_KEY, JSON.stringify(historyEntries));
+    } catch {
+      // ignore storage quota
+    }
+  }, [historyEntries, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
       const payload: WorkspaceSnapshot = {
         themes,
         editingTheme,
@@ -172,7 +215,30 @@ export default function SwatchStudio() {
     const root = document.documentElement;
     if (studioDarkChrome) root.classList.add('dark');
     else root.classList.remove('dark');
-  }, [studioDarkChrome]);
+    if (hydrated) {
+      try {
+        window.localStorage.setItem(STORAGE_CHROME_KEY, studioDarkChrome ? 'dark' : 'light');
+      } catch {
+        // ignore storage quota
+      }
+    }
+  }, [studioDarkChrome, hydrated]);
+
+  // Check whether optional server-side AI generator is enabled in this deployment
+  useEffect(() => {
+    let active = true;
+    fetch('/api/generate-system/status')
+      .then((res) => (res.ok ? res.json() : { enabled: false }))
+      .then((data: { enabled?: boolean }) => {
+        if (active) setAiEnabled(Boolean(data.enabled));
+      })
+      .catch(() => {
+        if (active) setAiEnabled(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const url = buildGoogleFontsUrl(
@@ -307,26 +373,78 @@ export default function SwatchStudio() {
 
   const handleApplyImport = (parsed: ParsedCssTokensResult) => {
     pushHistory();
-    setThemes((prev) => {
-      const nextLight: ColorPalette = { ...prev.light, ...parsed.light };
-      const hasDark = Object.keys(parsed.dark).length > 0;
-      const nextDark: ColorPalette = hasDark
-        ? { ...prev.dark, ...parsed.dark }
-        : Object.keys(parsed.light).length > 0
-        ? deriveInvertedVariant(nextLight, 'dark')
-        : prev.dark;
-      return { light: nextLight, dark: nextDark };
-    });
+    const nextLight: ColorPalette = { ...themes.light, ...parsed.light };
+    const hasDark = Object.keys(parsed.dark).length > 0;
+    const nextDark: ColorPalette = hasDark
+      ? { ...themes.dark, ...parsed.dark }
+      : Object.keys(parsed.light).length > 0
+      ? deriveInvertedVariant(nextLight, 'dark')
+      : { ...themes.dark };
+    const nextThemes: DualThemePalette = { light: nextLight, dark: nextDark };
+    const nextTypography: TypographyConfig =
+      Object.keys(parsed.typography).length > 0
+        ? { ...typography, ...parsed.typography }
+        : { ...typography };
+    const nextName =
+      parsed.systemName ||
+      (parsed.detectedFormat === 'tailwind'
+        ? 'Imported Tailwind Theme'
+        : parsed.detectedFormat === 'jwt'
+        ? 'Imported JWT System'
+        : parsed.detectedFormat === 'json'
+        ? 'Imported JSON System'
+        : 'Imported CSS System');
+
+    setThemes(nextThemes);
     if (Object.keys(parsed.typography).length > 0) {
-      setTypography((prev) => ({ ...prev, ...parsed.typography }));
+      setTypography(nextTypography);
     }
     setActivePresetId(null);
-    setSystemName('Imported CSS System');
+    setSystemName(nextName);
+    setHistoryEntries((prev) =>
+      pushHistoryEntry(prev, {
+        name: nextName,
+        source: 'import',
+        themes: nextThemes,
+        typography: nextTypography,
+        note: `Imported ${parsed.matchedColors} colors${parsed.matchedFonts > 0 ? `, ${parsed.matchedFonts} fonts` : ''}`,
+      })
+    );
     showToast(
       `Imported ${parsed.matchedColors} color${parsed.matchedColors === 1 ? '' : 's'}${
         parsed.matchedFonts > 0 ? ` and ${parsed.matchedFonts} font(s)` : ''
       }`
     );
+  };
+
+  const handleApplyAiSystem = (
+    generated: GeneratedDesignSystem,
+    preferredMode?: 'light' | 'dark'
+  ) => {
+    pushHistory();
+    const nextThemes = cloneThemes(generated.themes);
+    const nextTypography = normalizeTypographyConfig(generated.typography);
+    setThemes(nextThemes);
+    setTypography(nextTypography);
+    setActivePresetId(null);
+    setSystemName(generated.name);
+    if (preferredMode) {
+      setEditingTheme(preferredMode);
+      if (previewThemeView !== 'split') {
+        setPreviewThemeView(preferredMode);
+      }
+    }
+    setHistoryEntries((prev) =>
+      pushHistoryEntry(prev, {
+        name: generated.name,
+        source: 'ai',
+        themes: nextThemes,
+        typography: nextTypography,
+        note: generated.rationale,
+      })
+    );
+    setActiveView('preview');
+    showToast(`Applied "${generated.name}"`);
   };
 
   const handleChangeEditingTheme = (mode: ThemeMode) => {
@@ -360,7 +478,8 @@ export default function SwatchStudio() {
     const preset = PALETTE_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
     pushHistory();
-    setThemes(getPresetDualThemes(preset));
+    const nextThemes = getPresetDualThemes(preset);
+    setThemes(nextThemes);
     setEditingTheme(preset.mode);
     if (previewThemeView !== 'split') {
       setPreviewThemeView(preset.mode);
@@ -368,6 +487,14 @@ export default function SwatchStudio() {
     setActivePresetId(preset.id);
     setSystemName(preset.name);
     setLockedRoles({});
+    setHistoryEntries((prev) =>
+      pushHistoryEntry(prev, {
+        name: preset.name,
+        source: 'preset',
+        themes: nextThemes,
+        typography,
+      })
+    );
   };
 
   const handleGenerateHarmony = () => {
@@ -387,13 +514,21 @@ export default function SwatchStudio() {
     );
     const companionMode: ThemeMode = isDark ? 'light' : 'dark';
     const companion = deriveInvertedVariant(generated, companionMode);
-    setThemes(
-      isDark
-        ? { light: companion, dark: generated }
-        : { light: generated, dark: companion }
-    );
+    const nextThemes: DualThemePalette = isDark
+      ? { light: companion, dark: generated }
+      : { light: generated, dark: companion };
+    const nextName = `Custom ${harmonyMode.charAt(0).toUpperCase() + harmonyMode.slice(1)}`;
+    setThemes(nextThemes);
     setActivePresetId(null);
-    setSystemName(`Custom ${harmonyMode.charAt(0).toUpperCase() + harmonyMode.slice(1)}`);
+    setSystemName(nextName);
+    setHistoryEntries((prev) =>
+      pushHistoryEntry(prev, {
+        name: nextName,
+        source: 'harmony',
+        themes: nextThemes,
+        typography,
+      })
+    );
   };
 
   const handleSyncOppositeTheme = () => {
@@ -408,8 +543,8 @@ export default function SwatchStudio() {
 
   const handleSelectPairing = (pairing: FontPairing) => {
     pushHistory();
-    setTypography((prev) => ({
-      ...prev,
+    const nextTypography: TypographyConfig = {
+      ...typography,
       pairingId: pairing.id,
       displayFont: pairing.displayFont,
       bodyFont: pairing.bodyFont,
@@ -417,7 +552,53 @@ export default function SwatchStudio() {
       displayWeight: pairing.displayWeight,
       headingTracking: pairing.headingTracking,
       bodyLineHeight: pairing.bodyLineHeight,
-    }));
+    };
+    setTypography(nextTypography);
+    setHistoryEntries((prev) =>
+      pushHistoryEntry(prev, {
+        name: `${systemName} · ${pairing.name}`,
+        source: 'pairing',
+        themes,
+        typography: nextTypography,
+      })
+    );
+  };
+
+  const handleSaveHistorySnapshot = (label?: string) => {
+    const snapName = label?.trim() || systemName;
+    setHistoryEntries((prev) =>
+      pushHistoryEntry(prev, {
+        name: snapName,
+        source: 'manual',
+        themes,
+        typography,
+      })
+    );
+    showToast(`Saved "${snapName}" to local history`);
+  };
+
+  const handleRestoreHistoryEntry = (entry: HistoryEntry) => {
+    pushHistory();
+    setThemes(cloneThemes(entry.themes));
+    setTypography(normalizeTypographyConfig(entry.typography));
+    setSystemName(entry.name);
+    setActivePresetId(null);
+    setHistoryOpen(false);
+    setActiveView('preview');
+    showToast(`Restored "${entry.name}"`);
+  };
+
+  const handleTogglePinHistory = (id: string) => {
+    setHistoryEntries((prev) => togglePinHistoryEntry(prev, id));
+  };
+
+  const handleDeleteHistory = (id: string) => {
+    setHistoryEntries((prev) => deleteHistoryEntry(prev, id));
+  };
+
+  const handleClearHistory = () => {
+    setHistoryEntries([]);
+    showToast('Cleared local history');
   };
 
   const handleChangeTypography = (patch: Partial<TypographyConfig>) => {
@@ -538,6 +719,8 @@ export default function SwatchStudio() {
         activeView={activeView}
         onSelectView={setActiveView}
         onOpenExport={() => setExportOpen(true)}
+        studioDarkChrome={studioDarkChrome}
+        onToggleStudioChrome={() => setStudioDarkChrome((d) => !d)}
         failingCount={totalFailingCount}
         savedCount={savedSystems.length}
       />
@@ -587,7 +770,6 @@ export default function SwatchStudio() {
             lockedRoles={lockedRoles}
             harmonyMode={harmonyMode}
             typography={typography}
-            studioDarkChrome={studioDarkChrome}
             canUndo={past.length > 0}
             canRedo={future.length > 0}
             onChangeEditingTheme={handleChangeEditingTheme}
@@ -599,10 +781,10 @@ export default function SwatchStudio() {
             onSyncOppositeTheme={handleSyncOppositeTheme}
             onSelectPairing={handleSelectPairing}
             onChangeTypography={handleChangeTypography}
-            onToggleStudioChrome={() => setStudioDarkChrome((d) => !d)}
             onCopyHex={handleCopyHex}
             onUndo={handleUndo}
             onRedo={handleRedo}
+            onOpenHistory={() => setHistoryOpen(true)}
           />
         </div>
 
@@ -624,12 +806,16 @@ export default function SwatchStudio() {
                   typography={typography}
                   cvdMode={cvdMode}
                   activeSystemName={systemName}
+                  aiEnabled={aiEnabled}
+                  historyCount={historyEntries.length}
                   onChangePreviewThemeView={handleChangePreviewThemeView}
                   onChangePreviewViewport={setPreviewViewport}
                   onChangeCvdMode={setCvdMode}
                   onJumpToContrast={() => setActiveView('contrast')}
                   onCopyQuickCss={handleCopyQuickCss}
                   onOpenImport={() => setImportOpen(true)}
+                  onOpenAiGenerator={() => setAiModalOpen(true)}
+                  onOpenHistory={() => setHistoryOpen(true)}
                   onShareLink={handleShareLink}
                   onSaveSystemPrompt={() => setActiveView('saved')}
                   onCopyHex={handleCopyHex}
@@ -686,6 +872,28 @@ export default function SwatchStudio() {
         isOpen={importOpen}
         onClose={() => setImportOpen(false)}
         onApply={handleApplyImport}
+      />
+
+      {aiEnabled && (
+        <AiGeneratorModal
+          isOpen={aiModalOpen}
+          onClose={() => setAiModalOpen(false)}
+          onApply={handleApplyAiSystem}
+        />
+      )}
+
+      <HistoryPanel
+        isOpen={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        entries={historyEntries}
+        currentName={systemName}
+        currentThemes={themes}
+        currentTypography={typography}
+        onSaveSnapshot={handleSaveHistorySnapshot}
+        onRestoreEntry={handleRestoreHistoryEntry}
+        onTogglePin={handleTogglePinHistory}
+        onDeleteEntry={handleDeleteHistory}
+        onClearAll={handleClearHistory}
       />
 
       <AnimatePresence>

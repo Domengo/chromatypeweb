@@ -25,13 +25,19 @@ export const VIEWPORT_WIDTHS: Record<PreviewViewport, number> = {
 };
 
 export const AVAILABLE_FONTS: FontOption[] = [
-  // Display / Serif
+  // Serif (11)
   { family: 'Fraunces', category: 'serif', weights: [400, 500, 600, 700], fallback: 'Georgia, serif' },
   { family: 'Playfair Display', category: 'serif', weights: [400, 500, 600, 700], fallback: 'Georgia, serif' },
   { family: 'Cormorant Garamond', category: 'serif', weights: [400, 500, 600, 700], fallback: 'Georgia, serif' },
   { family: 'Source Serif 4', category: 'serif', weights: [400, 500, 600, 700], fallback: 'Georgia, serif' },
   { family: 'Lora', category: 'serif', weights: [400, 500, 600, 700], fallback: 'Georgia, serif' },
-  // Sans
+  { family: 'Instrument Serif', category: 'serif', weights: [400], fallback: 'Georgia, serif' },
+  { family: 'Newsreader', category: 'serif', weights: [400, 500, 600, 700], fallback: 'Georgia, serif' },
+  { family: 'DM Serif Display', category: 'serif', weights: [400], fallback: 'Georgia, serif' },
+  { family: 'Libre Baskerville', category: 'serif', weights: [400, 700], fallback: 'Georgia, serif' },
+  { family: 'Merriweather', category: 'serif', weights: [400, 700], fallback: 'Georgia, serif' },
+  { family: 'Bitter', category: 'serif', weights: [400, 500, 600, 700], fallback: 'Georgia, serif' },
+  // Sans (18)
   { family: 'Plus Jakarta Sans', category: 'sans', weights: [400, 500, 600, 700], fallback: 'system-ui, sans-serif' },
   { family: 'Bricolage Grotesque', category: 'sans', weights: [400, 500, 600, 700], fallback: 'system-ui, sans-serif' },
   { family: 'DM Sans', category: 'sans', weights: [400, 500, 600, 700], fallback: 'system-ui, sans-serif' },
@@ -41,10 +47,26 @@ export const AVAILABLE_FONTS: FontOption[] = [
   { family: 'Public Sans', category: 'sans', weights: [400, 500, 600, 700], fallback: 'system-ui, sans-serif' },
   { family: 'IBM Plex Sans', category: 'sans', weights: [400, 500, 600, 700], fallback: 'system-ui, sans-serif' },
   { family: 'Work Sans', category: 'sans', weights: [400, 500, 600, 700], fallback: 'system-ui, sans-serif' },
-  // Mono
+  { family: 'Instrument Sans', category: 'sans', weights: [400, 500, 600, 700], fallback: 'system-ui, sans-serif' },
+  { family: 'Sora', category: 'sans', weights: [400, 500, 600, 700], fallback: 'system-ui, sans-serif' },
+  { family: 'Syne', category: 'sans', weights: [400, 500, 600, 700], fallback: 'system-ui, sans-serif' },
+  { family: 'Urbanist', category: 'sans', weights: [400, 500, 600, 700], fallback: 'system-ui, sans-serif' },
+  { family: 'Figtree', category: 'sans', weights: [400, 500, 600, 700], fallback: 'system-ui, sans-serif' },
+  { family: 'Albert Sans', category: 'sans', weights: [400, 500, 600, 700], fallback: 'system-ui, sans-serif' },
+  { family: 'Onest', category: 'sans', weights: [400, 500, 600, 700], fallback: 'system-ui, sans-serif' },
+  { family: 'Rubik', category: 'sans', weights: [400, 500, 600, 700], fallback: 'system-ui, sans-serif' },
+  { family: 'Nunito Sans', category: 'sans', weights: [400, 500, 600, 700], fallback: 'system-ui, sans-serif' },
+  // Display (4)
+  { family: 'Unbounded', category: 'display', weights: [400, 500, 600, 700], fallback: 'system-ui, sans-serif' },
+  { family: 'Oswald', category: 'display', weights: [400, 500, 600, 700], fallback: 'system-ui, sans-serif' },
+  { family: 'Bebas Neue', category: 'display', weights: [400], fallback: 'Impact, sans-serif' },
+  { family: 'Righteous', category: 'display', weights: [400], fallback: 'system-ui, sans-serif' },
+  // Mono (5)
   { family: 'IBM Plex Mono', category: 'mono', weights: [400, 500, 600], fallback: 'ui-monospace, monospace' },
   { family: 'JetBrains Mono', category: 'mono', weights: [400, 500, 600], fallback: 'ui-monospace, monospace' },
   { family: 'Space Mono', category: 'mono', weights: [400, 700], fallback: 'ui-monospace, monospace' },
+  { family: 'Fira Code', category: 'mono', weights: [400, 500, 600, 700], fallback: 'ui-monospace, monospace' },
+  { family: 'Source Code Pro', category: 'mono', weights: [400, 500, 600, 700], fallback: 'ui-monospace, monospace' },
 ];
 
 export const FONT_PAIRINGS: FontPairing[] = [
@@ -134,6 +156,50 @@ export const FONT_PAIRINGS: FontPairing[] = [
     monoFont: 'JetBrains Mono',
     displayWeight: 700,
     headingTracking: -0.03,
+    bodyLineHeight: 1.55,
+  },
+  {
+    id: 'condensed-editorial',
+    name: 'Condensed Editorial',
+    character: 'Tall literary display paired with crisp sans body',
+    displayFont: 'Instrument Serif',
+    bodyFont: 'Instrument Sans',
+    monoFont: 'Fira Code',
+    displayWeight: 400,
+    headingTracking: -0.015,
+    bodyLineHeight: 1.58,
+  },
+  {
+    id: 'broadsheet-press',
+    name: 'Broadsheet Press',
+    character: 'High-readability newsroom serif with warm neutral sans',
+    displayFont: 'Newsreader',
+    bodyFont: 'Figtree',
+    monoFont: 'Source Code Pro',
+    displayWeight: 600,
+    headingTracking: -0.02,
+    bodyLineHeight: 1.65,
+  },
+  {
+    id: 'kinetic-brand',
+    name: 'Kinetic Brand',
+    character: 'Wide avant-garde display with clean UI grotesk',
+    displayFont: 'Syne',
+    bodyFont: 'Onest',
+    monoFont: 'JetBrains Mono',
+    displayWeight: 700,
+    headingTracking: -0.03,
+    bodyLineHeight: 1.55,
+  },
+  {
+    id: 'fintech-geometric',
+    name: 'Fintech Geometric',
+    character: 'Modern geometric headings with friendly tabular body',
+    displayFont: 'Sora',
+    bodyFont: 'Albert Sans',
+    monoFont: 'Fira Code',
+    displayWeight: 600,
+    headingTracking: -0.025,
     bodyLineHeight: 1.55,
   },
 ];

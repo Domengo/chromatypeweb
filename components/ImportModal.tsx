@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertCircle, CheckCircle2, Upload, X } from 'lucide-react';
-import { parseCssTokens, type ParsedCssTokensResult } from '@/lib/import-css';
-import { PALETTE_ROLE_META, type PaletteRole } from '@/lib/types';
+import { AlertCircle, CheckCircle2, FileUp, Upload, X } from 'lucide-react';
+import { parseDesignTokens, type ParsedCssTokensResult } from '@/lib/import-css';
+import { PALETTE_ROLE_META, type ImportFormat, type PaletteRole } from '@/lib/types';
 
 interface ImportModalProps {
   isOpen: boolean;
@@ -21,8 +21,8 @@ const SAMPLE_CSS = `:root {
   --color-secondary: #3E6B59;
   --color-accent: #B45309;
   --color-border: #D6DDD7;
-  --font-display: "Playfair Display", Georgia, serif;
-  --font-body: "DM Sans", sans-serif;
+  --font-display: "Instrument Serif", Georgia, serif;
+  --font-body: "Instrument Sans", sans-serif;
 }
 
 [data-theme="dark"] {
@@ -35,9 +35,110 @@ const SAMPLE_CSS = `:root {
   --color-border: #28382F;
 }`;
 
+const SAMPLE_TAILWIND = `@import "tailwindcss";
+
+@theme {
+  --color-bg: #F4F5F8;
+  --color-surface: #FFFFFF;
+  --color-text: #101828;
+  --color-muted: #475467;
+  --color-primary: #0F766E;
+  --color-secondary: #334155;
+  --color-accent: #C2410C;
+  --color-border: #D5DCE4;
+  --font-display: "Syne", sans-serif;
+  --font-sans: "Onest", sans-serif;
+  --font-mono: "Fira Code", monospace;
+}
+
+.dark {
+  --color-bg: #0B1117;
+  --color-surface: #141C26;
+  --color-text: #F0F5FA;
+  --color-muted: #94A3B8;
+  --color-primary: #2DD4BF;
+  --color-accent: #FB923C;
+  --color-border: #263140;
+}`;
+
+const SAMPLE_JSON = JSON.stringify(
+  {
+    name: 'Studio Kyoto',
+    themes: {
+      light: {
+        background: { value: '#F7F4EE' },
+        surface: { value: '#FFFDF9' },
+        text: { value: '#1E1B16' },
+        muted: { value: '#5E574D' },
+        primary: { value: '#2F5D46' },
+        secondary: { value: '#6E7F6B' },
+        accent: { value: '#A8522E' },
+        border: { value: '#DDD6C9' },
+      },
+      dark: {
+        background: { value: '#13120F' },
+        surface: { value: '#1C1A16' },
+        text: { value: '#F2EDE4' },
+        muted: { value: '#A69E91' },
+        primary: { value: '#64B68A' },
+        secondary: { value: '#8DA38A' },
+        accent: { value: '#E08258' },
+        border: { value: '#302C25' },
+      },
+    },
+    typography: {
+      displayFont: 'Newsreader',
+      bodyFont: 'Figtree',
+      monoFont: 'Source Code Pro',
+      baseSize: 16,
+      scaleRatio: 1.25,
+    },
+  },
+  null,
+  2
+);
+
+const FORMAT_TABS: Array<{
+  id: ImportFormat;
+  label: string;
+  placeholder: string;
+  sample: string;
+  accept: string;
+  hint: string;
+}> = [
+  {
+    id: 'css',
+    label: 'CSS Variables',
+    placeholder: `:root {\n  --color-bg: #F5F6F8;\n  --color-primary: #1D4ED8;\n  --font-display: "Fraunces", serif;\n}`,
+    sample: SAMPLE_CSS,
+    accept: '.css,.txt',
+    hint: 'Supports :root, [data-theme="dark"], and .dark blocks.',
+  },
+  {
+    id: 'tailwind',
+    label: 'Tailwind v4',
+    placeholder: `@theme {\n  --color-bg: #F5F6F8;\n  --color-primary: #0F766E;\n  --font-sans: "Onest", sans-serif;\n}`,
+    sample: SAMPLE_TAILWIND,
+    accept: '.css,.txt',
+    hint: 'Supports @theme, @theme inline, and .dark overrides.',
+  },
+  {
+    id: 'json',
+    label: 'JSON / JWT',
+    placeholder: `{\n  "themes": {\n    "light": { "primary": "#1D4ED8" }\n  },\n  "typography": { "displayFont": "Fraunces" }\n}\n\nOr paste a 3-part JWT (header.payload.signature).`,
+    sample: SAMPLE_JSON,
+    accept: '.json,.jwt,.txt',
+    hint: 'Accepts JSON tokens, W3C $value format, or a JWT token payload.',
+  },
+];
+
 export default function ImportModal({ isOpen, onClose, onApply }: ImportModalProps) {
-  const [cssText, setCssText] = useState('');
+  const [format, setFormat] = useState<ImportFormat>('css');
+  const [sourceText, setSourceText] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const activeTab = FORMAT_TABS.find((t) => t.id === format) ?? FORMAT_TABS[0];
 
   useEffect(() => {
     if (!isOpen) return;
@@ -49,7 +150,7 @@ export default function ImportModal({ isOpen, onClose, onApply }: ImportModalPro
     return () => window.removeEventListener('keydown', handleKey);
   }, [isOpen, onClose]);
 
-  const parsed = useMemo(() => parseCssTokens(cssText), [cssText]);
+  const parsed = useMemo(() => parseDesignTokens(sourceText, format), [sourceText, format]);
   const hasMatches = parsed.matchedColors > 0 || parsed.matchedFonts > 0;
   const lightKeys = Object.keys(parsed.light) as PaletteRole[];
   const darkKeys = Object.keys(parsed.dark) as PaletteRole[];
@@ -57,8 +158,25 @@ export default function ImportModal({ isOpen, onClose, onApply }: ImportModalPro
   const handleApply = () => {
     if (!hasMatches) return;
     onApply(parsed);
-    setCssText('');
+    setSourceText('');
     onClose();
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setSourceText(reader.result);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleSwitchFormat = (next: ImportFormat) => {
+    setFormat(next);
   };
 
   return (
@@ -91,13 +209,10 @@ export default function ImportModal({ isOpen, onClose, onApply }: ImportModalPro
                   id="import-modal-title"
                   className="text-base font-semibold text-zinc-900 dark:text-zinc-100"
                 >
-                  Import Existing CSS Variables
+                  Import Design Tokens
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  Paste <code className="font-mono text-[11px] text-zinc-700 dark:text-zinc-300">:root</code>, Tailwind v4{' '}
-                  <code className="font-mono text-[11px] text-zinc-700 dark:text-zinc-300">@theme</code>, or{' '}
-                  <code className="font-mono text-[11px] text-zinc-700 dark:text-zinc-300">[data-theme=&quot;dark&quot;]</code>{' '}
-                  tokens to audit and edit.
+                  Import from CSS Variables, Tailwind v4, JSON tokens, or a JWT payload.
                 </p>
               </div>
               <button
@@ -110,36 +225,84 @@ export default function ImportModal({ isOpen, onClose, onApply }: ImportModalPro
               </button>
             </div>
 
+            {/* Format Tabs */}
+            <div className="px-6 py-3 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+              <div
+                role="tablist"
+                aria-label="Import format"
+                className="flex items-center gap-1 p-1 bg-zinc-100 dark:bg-zinc-900 rounded-lg"
+              >
+                {FORMAT_TABS.map((tab) => (
+                  <button
+                    key={tab.id}
+                    role="tab"
+                    type="button"
+                    aria-selected={format === tab.id}
+                    onClick={() => handleSwitchFormat(tab.id)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      format === tab.id
+                        ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-3">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept={activeTab.accept}
+                  onChange={handleFileUpload}
+                  className="sr-only"
+                  aria-label={`Upload ${activeTab.label} file`}
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white transition-colors"
+                >
+                  <FileUp className="w-3.5 h-3.5" />
+                  <span>Upload file</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSourceText(activeTab.sample)}
+                  className="text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 underline underline-offset-2"
+                >
+                  Load example
+                </button>
+              </div>
+            </div>
+
             <div className="p-6 space-y-4 overflow-y-auto flex-1">
               <div className="flex items-center justify-between gap-2">
                 <label
-                  htmlFor="import-css-textarea"
+                  htmlFor="import-source-textarea"
                   className="text-xs font-semibold text-zinc-800 dark:text-zinc-200"
                 >
-                  CSS Source
+                  {activeTab.label} Source
                 </label>
-                <button
-                  type="button"
-                  onClick={() => setCssText(SAMPLE_CSS)}
-                  className="text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 underline underline-offset-2"
-                >
-                  Load example CSS
-                </button>
+                <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  {activeTab.hint}
+                </span>
               </div>
 
               <textarea
                 ref={textareaRef}
-                id="import-css-textarea"
+                id="import-source-textarea"
                 rows={9}
-                value={cssText}
-                onChange={(e) => setCssText(e.target.value)}
-                placeholder={`:root {\n  --color-bg: #F5F6F8;\n  --color-primary: #1D4ED8;\n  --font-display: "Fraunces", serif;\n}`}
+                value={sourceText}
+                onChange={(e) => setSourceText(e.target.value)}
+                placeholder={activeTab.placeholder}
                 spellCheck={false}
                 className="w-full px-3.5 py-3 text-xs font-mono leading-relaxed rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-1 focus:ring-zinc-400 resize-y"
               />
 
               {/* Live Match Summary */}
-              {cssText.trim() && (
+              {sourceText.trim() && (
                 <div className="space-y-3 pt-2">
                   <div className="flex items-center gap-2 text-xs">
                     {hasMatches ? (
@@ -150,6 +313,8 @@ export default function ImportModal({ isOpen, onClose, onApply }: ImportModalPro
                           {parsed.matchedFonts > 0
                             ? ` and ${parsed.matchedFonts} font famil${parsed.matchedFonts === 1 ? 'y' : 'ies'}`
                             : ''}
+                          {parsed.detectedFormat === 'jwt' ? ' (JWT payload)' : ''}
+                          {parsed.systemName ? ` · ${parsed.systemName}` : ''}
                         </span>
                       </>
                     ) : (
@@ -165,7 +330,7 @@ export default function ImportModal({ isOpen, onClose, onApply }: ImportModalPro
                   {lightKeys.length > 0 && (
                     <div>
                       <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
-                        Light (:root)
+                        Light Palette
                       </div>
                       <div className="flex flex-wrap gap-2">
                         {lightKeys.map((role) => (
@@ -188,7 +353,7 @@ export default function ImportModal({ isOpen, onClose, onApply }: ImportModalPro
                   {darkKeys.length > 0 && (
                     <div>
                       <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
-                        Dark ([data-theme=&quot;dark&quot;])
+                        Dark Palette
                       </div>
                       <div className="flex flex-wrap gap-2">
                         {darkKeys.map((role) => (

@@ -44,7 +44,9 @@ export type StudioView = 'preview' | 'contrast' | 'scale' | 'saved';
 
 export type ExportFormat = 'css' | 'tailwind' | 'json';
 
-export type FontCategory = 'serif' | 'sans' | 'mono';
+export type ImportFormat = 'css' | 'tailwind' | 'json';
+
+export type FontCategory = 'serif' | 'sans' | 'display' | 'mono';
 
 export interface FontOption {
   family: string;
@@ -150,6 +152,19 @@ export interface SavedSystem {
   mode: ThemeMode;
   colors: ColorPalette;
   themes?: DualThemePalette;
+  typography: TypographyConfig;
+}
+
+export type HistorySource = 'preset' | 'harmony' | 'ai' | 'import' | 'pairing' | 'manual';
+
+export interface HistoryEntry {
+  id: string;
+  name: string;
+  source: HistorySource;
+  createdAt: string;
+  pinned?: boolean;
+  note?: string;
+  themes: DualThemePalette;
   typography: TypographyConfig;
 }
 

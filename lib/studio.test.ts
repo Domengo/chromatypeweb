@@ -13,10 +13,12 @@ import {
   simulateColorBlindness,
 } from './color';
 import {
+  AVAILABLE_FONTS,
   buildGoogleFontsUrl,
   computeFluidClamp,
   computeTypeScale,
   DEFAULT_TYPOGRAPHY,
+  FONT_PAIRINGS,
   interpolateStepPx,
 } from './typography';
 import {
@@ -27,7 +29,19 @@ import {
 } from './export';
 import { getPresetDualThemes, PALETTE_PRESETS } from './presets';
 import { decodeSystemFromHash, encodeSystemToHash } from './share';
-import { parseCssTokens } from './import-css';
+import {
+  parseCssTokens,
+  parseJsonOrJwtTokens,
+  parseTailwindV4Tokens,
+} from './import-css';
+import {
+  compareConfigurations,
+  deleteHistoryEntry,
+  MAX_HISTORY_ENTRIES,
+  pushHistoryEntry,
+  sanitizeStoredHistory,
+  togglePinHistoryEntry,
+} from './history';
 
 test('hex validation and normalization handle 3-digit and 6-digit hex', () => {
   assert.equal(isValidHex('#fff'), true);
@@ -208,4 +222,182 @@ test('parseCssTokens extracts :root light, [data-theme="dark"], and fonts accura
   const empty = parseCssTokens('');
   assert.equal(empty.matchedColors, 0);
   assert.ok(empty.warnings.length > 0);
+});
+
+test('expanded Google Fonts catalog includes serif, sans, display, and mono options with valid pairings', () => {
+  assert.ok(AVAILABLE_FONTS.length >= 35, `Expected >= 35 fonts, got ${AVAILABLE_FONTS.length}`);
+  const categories = new Set(AVAILABLE_FONTS.map((f) => f.category));
+  assert.deepEqual(categories, new Set(['serif', 'sans', 'display', 'mono']));
+  assert.ok(FONT_PAIRINGS.length >= 12);
+
+  const fontNames = new Set(AVAILABLE_FONTS.map((f) => f.family));
+  for (const pairing of FONT_PAIRINGS) {
+    assert.ok(fontNames.has(pairing.displayFont), `Missing displayFont ${pairing.displayFont}`);
+    assert.ok(fontNames.has(pairing.bodyFont), `Missing bodyFont ${pairing.bodyFont}`);
+    assert.ok(fontNames.has(pairing.monoFont), `Missing monoFont ${pairing.monoFont}`);
+  }
+});
+
+test('parseTailwindV4Tokens extracts @theme and .dark tokens accurately', () => {
+  const tw = `
+    @import "tailwindcss";
+    @theme {
+      --color-bg: #F4F5F8;
+      --color-primary: #0F766E;
+      --color-primary-600: #0D9488;
+      --font-display: "Syne", sans-serif;
+      --font-sans: "Onest", sans-serif;
+      --font-mono: "Fira Code", monospace;
+    }
+    .dark {
+      --color-bg: #0B1117;
+      --color-primary: #2DD4BF;
+    }
+  `;
+  const parsed = parseTailwindV4Tokens(tw);
+  assert.equal(parsed.detectedFormat, 'tailwind');
+  assert.equal(parsed.light.background, '#F4F5F8');
+  assert.equal(parsed.light.primary, '#0F766E');
+  assert.equal(parsed.dark.background, '#0B1117');
+  assert.equal(parsed.dark.primary, '#2DD4BF');
+  assert.equal(parsed.typography.displayFont, 'Syne');
+  assert.equal(parsed.typography.bodyFont, 'Onest');
+  assert.equal(parsed.typography.monoFont, 'Fira Code');
+  assert.equal(parsed.matchedFonts, 3);
+});
+
+test('parseJsonOrJwtTokens parses W3C JSON design tokens and decodes JWT payloads safely', () => {
+  const json = JSON.stringify({
+    name: 'Studio Kyoto',
+    themes: {
+      light: {
+        background: { value: '#F7F4EE' },
+        primary: { $value: '#2F5D46' },
+      },
+      dark: {
+        background: '#13120F',
+        primary: '#64B68A',
+      },
+    },
+    typography: {
+      displayFont: 'Newsreader',
+      bodyFont: 'Figtree',
+      monoFont: 'Source Code Pro',
+    },
+  });
+  const parsedJson = parseJsonOrJwtTokens(json);
+  assert.equal(parsedJson.detectedFormat, 'json');
+  assert.equal(parsedJson.systemName, 'Studio Kyoto');
+  assert.equal(parsedJson.light.background, '#F7F4EE');
+  assert.equal(parsedJson.light.primary, '#2F5D46');
+  assert.equal(parsedJson.dark.primary, '#64B68A');
+  assert.equal(parsedJson.typography.displayFont, 'Newsreader');
+  assert.equal(parsedJson.matchedColors, 4);
+  assert.equal(parsedJson.matchedFonts, 3);
+
+  // Build synthetic JWT (header.payload.signature) using base64url
+  const toB64Url = (obj: object) =>
+    Buffer.from(JSON.stringify(obj))
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  const jwt = `${toB64Url({ alg: 'HS256', typ: 'JWT' })}.${toB64Url({
+    name: 'Token Brand',
+    colors: { background: '#FFFFFF', primary: '#1E40AF' },
+    typography: { displayFont: 'Sora', bodyFont: 'Albert Sans' },
+  })}.signaturePlaceholder`;
+
+  const parsedJwt = parseJsonOrJwtTokens(jwt);
+  assert.equal(parsedJwt.detectedFormat, 'jwt');
+  assert.equal(parsedJwt.systemName, 'Token Brand');
+  assert.equal(parsedJwt.light.primary, '#1E40AF');
+  assert.equal(parsedJwt.typography.displayFont, 'Sora');
+  assert.equal(parsedJwt.typography.bodyFont, 'Albert Sans');
+  assert.ok(parsedJwt.warnings.some((w) => w.includes('signature')));
+});
+
+test('local history deduplicates consecutive identical configs and preserves pinned entries on cap eviction', () => {
+  const alpine = getPresetDualThemes(PALETTE_PRESETS[0]);
+  const botanical = getPresetDualThemes(PALETTE_PRESETS[1]);
+
+  let entries = pushHistoryEntry([], {
+    id: 'h1',
+    name: 'Alpine',
+    source: 'preset',
+    themes: alpine,
+    typography: DEFAULT_TYPOGRAPHY,
+  });
+  assert.equal(entries.length, 1);
+
+  // Consecutive identical non-manual snapshot should deduplicate
+  entries = pushHistoryEntry(entries, {
+    id: 'h1-dup',
+    name: 'Alpine Duplicate',
+    source: 'preset',
+    themes: alpine,
+    typography: DEFAULT_TYPOGRAPHY,
+  });
+  assert.equal(entries.length, 1);
+
+  // Manual save always captures a named snapshot
+  entries = pushHistoryEntry(entries, {
+    id: 'h1-manual',
+    name: 'Pinned Alpine',
+    source: 'manual',
+    themes: alpine,
+    typography: DEFAULT_TYPOGRAPHY,
+  });
+  assert.equal(entries.length, 2);
+  entries = togglePinHistoryEntry(entries, 'h1-manual');
+
+  // Fill beyond MAX_HISTORY_ENTRIES to verify pinned item survives eviction
+  for (let i = 0; i < MAX_HISTORY_ENTRIES + 5; i++) {
+    entries = pushHistoryEntry(entries, {
+      id: `fill-${i}`,
+      name: `Variant ${i}`,
+      source: 'harmony',
+      themes: i % 2 === 0 ? botanical : alpine,
+      typography: { ...DEFAULT_TYPOGRAPHY, baseSize: 14 + (i % 6) },
+    });
+  }
+  assert.equal(entries.length, MAX_HISTORY_ENTRIES);
+  assert.ok(entries.some((e) => e.id === 'h1-manual' && e.pinned));
+
+  // Delete removes targeted item
+  entries = deleteHistoryEntry(entries, 'h1-manual');
+  assert.ok(!entries.some((e) => e.id === 'h1-manual'));
+
+  // Sanitization drops malformed records cleanly
+  const sanitized = sanitizeStoredHistory([
+    entries[0],
+    { bad: true },
+    null,
+    { id: 'x', name: 'Missing themes' },
+  ]);
+  assert.equal(sanitized.length, 1);
+});
+
+test('compareConfigurations accurately reports color and typography diffs with contrast ratios', () => {
+  const alpine = getPresetDualThemes(PALETTE_PRESETS[0]);
+  const botanical = getPresetDualThemes(PALETTE_PRESETS[1]);
+
+  const diff = compareConfigurations(
+    { themes: alpine, typography: DEFAULT_TYPOGRAPHY },
+    {
+      themes: botanical,
+      typography: { ...DEFAULT_TYPOGRAPHY, displayFont: 'Newsreader', baseSize: 17 },
+    }
+  );
+
+  assert.ok(diff.changedColorsCount.light > 0);
+  assert.ok(diff.changedColorsCount.dark > 0);
+  assert.equal(diff.changedTypographyCount, 2);
+  assert.ok(diff.textBgRatioA.light >= 7.0);
+  assert.ok(diff.textBgRatioB.light >= 7.0);
+
+  const primaryDiff = diff.colorDiffs.light.find((r) => r.role === 'primary')!;
+  assert.equal(primaryDiff.changed, true);
+  assert.equal(primaryDiff.hexA, alpine.light.primary);
+  assert.equal(primaryDiff.hexB, botanical.light.primary);
 });

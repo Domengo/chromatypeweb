@@ -7,6 +7,7 @@ import {
   Columns2,
   Copy,
   Eye,
+  History,
   Link2,
   Monitor,
   Moon,
@@ -15,6 +16,7 @@ import {
   Sun,
   Tablet,
   Upload,
+  Wand2,
   XCircle,
 } from 'lucide-react';
 import PreviewCardsBundle from './PreviewCardsBundle';
@@ -36,12 +38,16 @@ interface PreviewStageProps {
   typography: TypographyConfig;
   cvdMode: ColorBlindMode;
   activeSystemName: string;
+  aiEnabled: boolean;
+  historyCount: number;
   onChangePreviewThemeView: (view: PreviewThemeView) => void;
   onChangePreviewViewport: (vp: PreviewViewport) => void;
   onChangeCvdMode: (mode: ColorBlindMode) => void;
   onJumpToContrast: () => void;
   onCopyQuickCss: () => void;
   onOpenImport: () => void;
+  onOpenAiGenerator: () => void;
+  onOpenHistory: () => void;
   onShareLink: () => void;
   onSaveSystemPrompt: () => void;
   onCopyHex: (hex: string, label?: string) => void;
@@ -62,12 +68,16 @@ export default function PreviewStage({
   typography,
   cvdMode,
   activeSystemName,
+  aiEnabled,
+  historyCount,
   onChangePreviewThemeView,
   onChangePreviewViewport,
   onChangeCvdMode,
   onJumpToContrast,
   onCopyQuickCss,
   onOpenImport,
+  onOpenAiGenerator,
+  onOpenHistory,
   onShareLink,
   onSaveSystemPrompt,
   onCopyHex,
@@ -141,13 +151,33 @@ export default function PreviewStage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {aiEnabled && (
+            <button
+              type="button"
+              onClick={onOpenAiGenerator}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white transition-colors whitespace-nowrap"
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              <span>AI Generate</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onOpenHistory}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap"
+          >
+            <History className="w-3.5 h-3.5" />
+            <span className="tabular-nums">History{historyCount > 0 ? ` (${historyCount})` : ''}</span>
+          </button>
+
           <button
             type="button"
             onClick={onOpenImport}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap"
           >
             <Upload className="w-3.5 h-3.5" />
-            <span>Import CSS</span>
+            <span>Import</span>
           </button>
 
           <button

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import {
   Check,
   Copy,
+  History,
   Lock,
   Moon,
   RefreshCw,
@@ -33,7 +34,6 @@ interface InspectorSidebarProps {
   lockedRoles: Partial<Record<PaletteRole, boolean>>;
   harmonyMode: HarmonyMode;
   typography: TypographyConfig;
-  studioDarkChrome: boolean;
   canUndo: boolean;
   canRedo: boolean;
   onChangeEditingTheme: (mode: ThemeMode) => void;
@@ -45,10 +45,10 @@ interface InspectorSidebarProps {
   onSyncOppositeTheme: () => void;
   onSelectPairing: (pairing: FontPairing) => void;
   onChangeTypography: (patch: Partial<TypographyConfig>) => void;
-  onToggleStudioChrome: () => void;
   onCopyHex: (hex: string, label?: string) => void;
   onUndo: () => void;
   onRedo: () => void;
+  onOpenHistory: () => void;
 }
 
 const ROLE_ORDER: PaletteRole[] = [
@@ -180,7 +180,6 @@ export default function InspectorSidebar({
   lockedRoles,
   harmonyMode,
   typography,
-  studioDarkChrome,
   canUndo,
   canRedo,
   onChangeEditingTheme,
@@ -192,14 +191,16 @@ export default function InspectorSidebar({
   onSyncOppositeTheme,
   onSelectPairing,
   onChangeTypography,
-  onToggleStudioChrome,
   onCopyHex,
   onUndo,
   onRedo,
+  onOpenHistory,
 }: InspectorSidebarProps) {
   const [tab, setTab] = useState<'color' | 'type'>('color');
   const shades = generateShadeScale(palette.primary);
-  const serifAndSansFonts = AVAILABLE_FONTS.filter((f) => f.category !== 'mono');
+  const serifFonts = AVAILABLE_FONTS.filter((f) => f.category === 'serif');
+  const sansFonts = AVAILABLE_FONTS.filter((f) => f.category === 'sans');
+  const displayFonts = AVAILABLE_FONTS.filter((f) => f.category === 'display');
   const monoFonts = AVAILABLE_FONTS.filter((f) => f.category === 'mono');
 
   return (
@@ -260,6 +261,15 @@ export default function InspectorSidebar({
             className="p-2 rounded-md text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
           >
             <Redo2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onOpenHistory}
+            aria-label="Open local history"
+            title="Local history"
+            className="p-2 rounded-md text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+          >
+            <History className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
@@ -476,9 +486,14 @@ export default function InspectorSidebar({
 
             {/* Independent Font Selectors */}
             <section className="pt-5 border-t border-zinc-200 dark:border-zinc-800 space-y-3">
-              <h2 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                Font Families
-              </h2>
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                  Font Families
+                </h2>
+                <span className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                  {AVAILABLE_FONTS.length} Google Fonts
+                </span>
+              </div>
               <div>
                 <label htmlFor="display-font-select" className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
                   Display &amp; Headings
@@ -489,11 +504,27 @@ export default function InspectorSidebar({
                   onChange={(e) => onChangeTypography({ displayFont: e.target.value, pairingId: 'custom' })}
                   className="w-full px-2.5 py-2 text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
                 >
-                  {serifAndSansFonts.map((font) => (
-                    <option key={font.family} value={font.family}>
-                      {font.family} ({font.category})
-                    </option>
-                  ))}
+                  <optgroup label="Serif">
+                    {serifFonts.map((font) => (
+                      <option key={font.family} value={font.family}>
+                        {font.family}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Sans-Serif">
+                    {sansFonts.map((font) => (
+                      <option key={font.family} value={font.family}>
+                        {font.family}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Display">
+                    {displayFonts.map((font) => (
+                      <option key={font.family} value={font.family}>
+                        {font.family}
+                      </option>
+                    ))}
+                  </optgroup>
                 </select>
               </div>
               <div>
@@ -506,11 +537,20 @@ export default function InspectorSidebar({
                   onChange={(e) => onChangeTypography({ bodyFont: e.target.value, pairingId: 'custom' })}
                   className="w-full px-2.5 py-2 text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
                 >
-                  {serifAndSansFonts.map((font) => (
-                    <option key={font.family} value={font.family}>
-                      {font.family} ({font.category})
-                    </option>
-                  ))}
+                  <optgroup label="Sans-Serif">
+                    {sansFonts.map((font) => (
+                      <option key={font.family} value={font.family}>
+                        {font.family}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Serif">
+                    {serifFonts.map((font) => (
+                      <option key={font.family} value={font.family}>
+                        {font.family}
+                      </option>
+                    ))}
+                  </optgroup>
                 </select>
               </div>
               <div>
@@ -771,20 +811,6 @@ export default function InspectorSidebar({
             </section>
           </>
         )}
-      </div>
-
-      {/* Studio Chrome Appearance Toggle */}
-      <div className="px-4 py-3 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
-        <span>Studio chrome</span>
-        <button
-          type="button"
-          onClick={onToggleStudioChrome}
-          aria-pressed={studioDarkChrome}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-        >
-          {studioDarkChrome ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-          <span>{studioDarkChrome ? 'Light' : 'Dark'}</span>
-        </button>
       </div>
     </aside>
   );
